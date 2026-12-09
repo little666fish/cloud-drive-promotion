@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>夸克推广中枢 · 监控台</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="#/overview" aria-label="夸克推广中枢">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 36 36" width="36" height="36">
+            <rect width="36" height="36" rx="10" fill="#3b82f6"/>
+            <path d="M11 24 L18 10 L25 24" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M14.4 18.6 H21.6" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <strong>夸克推广中枢</strong>
+          <small>AI 自动推广系统</small>
+        </span>
+      </a>
+
+      <nav class="nav" aria-label="主导航">
+        <a class="nav-item" href="#/overview" data-nav="overview" title="总览">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span>总览</span>
+        </a>
+        <a class="nav-item" href="#/drafts" data-nav="drafts" title="内容明细">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/><path d="M9 12h6M9 16h6"/></svg>
+          <span>内容明细</span>
+        </a>
+        <a class="nav-item" href="#/runs" data-nav="runs" title="运行日志">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.5-6 4 12 2.5-6h5"/></svg>
+          <span>运行日志</span>
+        </a>
+        <a class="nav-item" href="#/resources" data-nav="resources" title="资源库">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <span>资源库</span>
+        </a>
+        <a class="nav-item" href="#/settings" data-nav="settings" title="设置">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg>
+          <span>设置</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-foot">
+        <span class="dot-live" aria-hidden="true"></span>
+        <span>本地运行 · v1</span>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="toolbar">
+        <div class="seg" role="group" aria-label="统计范围">
+          <button type="button" class="seg-btn" data-range="day" aria-pressed="true">日</button>
+          <button type="button" class="seg-btn" data-range="month" aria-pressed="false">月</button>
+          <button type="button" class="seg-btn" data-range="year" aria-pressed="false">年</button>
+        </div>
+
+        <label class="date-field">
+          <span class="sr-only">锚点日期</span>
+          <input id="anchor-input" type="date" aria-label="锚点日期">
+        </label>
+
+        <button type="button" class="btn ghost" id="refresh-btn" title="刷新当前页面">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.6"/><path d="M20 4v7h-7"/></svg>
+          <span>刷新</span>
+        </button>
+
+        <div class="toolbar-spacer"></div>
+
+        <div id="sched-pill" class="sched-pill" title="调度状态">读取中…</div>
+
+        <button type="button" class="btn primary" id="run-now-btn" title="立即执行一轮采集与生成">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg>
+          <span>立即执行</span>
+        </button>
+      </header>
+
+      <main id="view" class="view" tabindex="-1">
+        <div class="loading-view">
+          <div class="skeleton skeleton-line w40"></div>
+          <div class="skeleton skeleton-cards"><span></span><span></span><span></span><span></span></div>
+          <div class="skeleton skeleton-block"></div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
+  <div id="drawer-root"></div>
+  <div id="modal-root"></div>
+
+  <noscript>本监控台需要启用 JavaScript。</noscript>
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>
