@@ -232,6 +232,19 @@ def prune_events(keep_days: int = 30) -> None:
         conn.execute("DELETE FROM events WHERE created_at < ?", (cutoff,))
 
 
+def get_meta(key: str) -> str | None:
+    with session() as conn:
+        row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return str(row["value"]) if row else None
+
+
+def set_meta(key: str, value: str) -> None:
+    with session() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, value)
+        )
+
+
 # ================================================================ 候选
 
 

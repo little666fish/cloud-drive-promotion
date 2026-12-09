@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from quark_promo import db, repo, runner  # noqa: E402
 from quark_promo.config import DEFAULT_CONFIG, Settings, _deep_merge  # noqa: E402
 from quark_promo.models import RawItem  # noqa: E402
+from quark_promo.publishers import local_site as local_site_mod  # noqa: E402
 
 ITEMS = [
     RawItem(
@@ -38,10 +39,16 @@ class RunnerTest(unittest.TestCase):
         base = Path(self.tmp.name)
         self._orig_db = db.DB_PATH
         self._orig_cards = runner.CARD_DIR
+        self._orig_public = runner.PUBLIC_DIR
+        self._orig_ls_public = local_site_mod.PUBLIC_DIR
         db.DB_PATH = base / "test.db"
         db.init_db(db.DB_PATH)
         runner.CARD_DIR = base / "cards"
         runner.CARD_DIR.mkdir()
+        public_dir = base / "public"
+        public_dir.mkdir()
+        runner.PUBLIC_DIR = public_dir
+        local_site_mod.PUBLIC_DIR = public_dir
 
         self.settings = Settings(
             _deep_merge(
@@ -71,6 +78,8 @@ class RunnerTest(unittest.TestCase):
     def tearDown(self) -> None:
         db.DB_PATH = self._orig_db
         runner.CARD_DIR = self._orig_cards
+        runner.PUBLIC_DIR = self._orig_public
+        local_site_mod.PUBLIC_DIR = self._orig_ls_public
         self.tmp.cleanup()
 
     def _run_once(self) -> dict:
@@ -105,13 +114,24 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(platforms["site"]["published"], 1)
         self.assertEqual(platforms["zhihu"]["manual"], 2)
 
-    def test_second_run_reuses_nothing_but_rebuilds_site(self) -> None:
+    def test_second_run_reuses_nothing_and_skips_unchanged_site(self) -> None:
         self._run_once()
         second = self._run_once()
         self.assertEqual(second["drafts"], 0)
-        self.assertEqual(second["published"], 1)
+        self.assertEqual(second["published"], 0)  # 资源未变化，不再重复记一次投放
         self.assertIn("素材", second["note"])
         self.assertEqual(repo.list_drafts("day", None, size=50)["total"], 8)
+
+    def test_site_rebuilds_when_resources_change(self) -> None:
+        self._run_once()
+        resource = repo.list_resources()[0]
+        repo.update_resource(int(resource["id"]), {"title": "改名后的资源合集"})
+        with patch.object(runner, "collect", lambda settings, on_event: []):
+            run_id, _ = runner.PipelineRunner(self.settings).run("manual")
+        run = repo.get_run(run_id) or {}
+        self.assertEqual(run["published"], 1)
+        page = runner.PUBLIC_DIR / "index.html"
+        self.assertIn("改名后的资源合集", page.read_text(encoding="utf-8"))
 
     def test_run_without_resources_fails_cleanly(self) -> None:
         for row in repo.list_resources():

@@ -76,7 +76,7 @@ def main() -> int:
         if exhausted:
             # 同一批素材当天已用过时，第二轮不产出新稿是预期行为
             check("无新素材时优雅结束", "素材" in (run.get("note") or ""), str(run.get("note")))
-            check("无新素材仍重建资源站", int(run.get("published", 0)) > 0, f"published={run.get('published')}")
+            check("无新素材时无失败投放", int(run.get("failed", 0)) == 0, f"failed={run.get('failed')}")
         else:
             check("产出草稿", int(run.get("drafts", 0)) > 0, f"drafts={run.get('drafts')}")
             check("投放有成功记录", int(run.get("published", 0)) > 0, f"published={run.get('published')}")
