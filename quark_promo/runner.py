@@ -10,7 +10,7 @@ from typing import Callable
 
 from . import repo
 from .compliance import clean_item
-from .config import CARD_DIR, Settings
+from .config import CARD_DIR, ROOT, Settings
 from .models import (
     PUBLISH_FAILED,
     PUBLISH_SUCCESS,
@@ -70,12 +70,27 @@ class PipelineRunner:
 
         items = self._collect(run_id, event)
         if not items:
-            repo.finish_run(run_id, RUN_FAILED, note="本轮没有可用的新素材")
+            published, failed = self._publish(run_id, [], resources, event)
+            repo.finish_run(
+                run_id,
+                RUN_SUCCESS if not failed else RUN_PARTIAL,
+                published=published,
+                failed=failed,
+                note="本轮没有可用的新素材",
+            )
             return
 
         matched = self._match(run_id, items, resources, event)
         if not matched:
-            repo.finish_run(run_id, RUN_SUCCESS, candidates=len(items), note="素材与资源无匹配")
+            published, failed = self._publish(run_id, [], resources, event)
+            repo.finish_run(
+                run_id,
+                RUN_SUCCESS if not failed else RUN_PARTIAL,
+                candidates=len(items),
+                published=published,
+                failed=failed,
+                note="素材与资源无匹配",
+            )
             return
 
         drafts = self._generate(run_id, matched, event)
@@ -224,8 +239,12 @@ class PipelineRunner:
         if not ok:
             event("warn", "generate", "卡片图渲染失败，稿件继续保留")
             return ""
-        repo.set_draft_image(draft_id, str(path.relative_to(CARD_DIR.parent.parent)))
-        return str(path.relative_to(CARD_DIR.parent.parent))
+        try:
+            rel = path.resolve().relative_to(ROOT).as_posix()
+        except ValueError:
+            rel = path.name
+        repo.set_draft_image(draft_id, rel)
+        return rel
 
     # ------------------------------------------------------------ 投放
 

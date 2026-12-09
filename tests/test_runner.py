@@ -1,0 +1,125 @@
+"""一轮完整流水线的集成测试（采集用桩，不访问网络）。"""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from quark_promo import db, repo, runner  # noqa: E402
+from quark_promo.config import DEFAULT_CONFIG, Settings, _deep_merge  # noqa: E402
+from quark_promo.models import RawItem  # noqa: E402
+
+ITEMS = [
+    RawItem(
+        "github",
+        "langgenius/dify",
+        "https://github.com/langgenius/dify",
+        "Build agentic workflows with AI model and tool support.",
+        ["ai", "agent"],
+    ),
+    RawItem(
+        "hackernews",
+        "OpenCode - open source AI coding agent",
+        "https://opencode.ai/",
+        "The open source AI coding agent for the terminal.",
+        ["coding"],
+    ),
+]
+
+
+class RunnerTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self._orig_db = db.DB_PATH
+        self._orig_cards = runner.CARD_DIR
+        db.DB_PATH = base / "test.db"
+        db.init_db(db.DB_PATH)
+        runner.CARD_DIR = base / "cards"
+        runner.CARD_DIR.mkdir()
+
+        self.settings = Settings(
+            _deep_merge(
+                DEFAULT_CONFIG,
+                {
+                    "llm": {"api_key": ""},
+                    "schedule": {"enabled": False},
+                    "channels": {
+                        "local_site": {"enabled": True},
+                        "export": {"enabled": True},
+                    },
+                },
+            ),
+            base / "config.json",
+        )
+        repo.create_resource(
+            {
+                "title": "AI 工具与效率软件合集",
+                "keywords": "AI,工具,开源,自动化,agent,模型",
+                "share_url": "https://pan.quark.cn/s/integration",
+                "share_code": "8k2d",
+                "category": "AI 工具",
+                "active": 1,
+            }
+        )
+
+    def tearDown(self) -> None:
+        db.DB_PATH = self._orig_db
+        runner.CARD_DIR = self._orig_cards
+        self.tmp.cleanup()
+
+    def _run_once(self) -> dict:
+        with patch.object(runner, "collect", lambda settings, on_event: list(ITEMS)):
+            run_id, _ = runner.PipelineRunner(self.settings).run("manual")
+        return repo.get_run(run_id) or {}
+
+    def test_full_run_produces_drafts_cards_and_publishes(self) -> None:
+        run = self._run_once()
+        self.assertEqual(run["status"], "success")
+        self.assertEqual(run["drafts"], 8)          # 2 素材 × 4 平台
+        self.assertEqual(run["published"], 1)       # 资源站重建
+        self.assertEqual(run["failed"], 0)
+
+        drafts = repo.list_drafts("day", None, size=50)
+        self.assertEqual(drafts["total"], 8)
+        for item in drafts["items"]:
+            card = runner.CARD_DIR / Path(item["image_path"]).name
+            self.assertTrue(card.exists(), f"缺卡片图 {card}")
+            self.assertGreater(card.stat().st_size, 10_000)
+
+        detail = repo.get_draft(drafts["items"][0]["id"]) or {}
+        self.assertIn("pan.quark.cn", detail["body"])
+        self.assertEqual(detail["provider"], "template")
+
+        overview = repo.overview("day", None)
+        self.assertEqual(overview["generated"], 8)
+        self.assertEqual(overview["manual"], 8)
+        self.assertEqual(overview["links_reached"], 1)
+
+        platforms = {p["key"]: p for p in repo.platform_stats("day", None)}
+        self.assertEqual(platforms["site"]["published"], 1)
+        self.assertEqual(platforms["zhihu"]["manual"], 2)
+
+    def test_second_run_reuses_nothing_but_rebuilds_site(self) -> None:
+        self._run_once()
+        second = self._run_once()
+        self.assertEqual(second["drafts"], 0)
+        self.assertEqual(second["published"], 1)
+        self.assertIn("素材", second["note"])
+        self.assertEqual(repo.list_drafts("day", None, size=50)["total"], 8)
+
+    def test_run_without_resources_fails_cleanly(self) -> None:
+        for row in repo.list_resources():
+            repo.delete_resource(int(row["id"]))
+        run = self._run_once()
+        self.assertEqual(run["status"], "failed")
+        self.assertIn("资源库为空", run["note"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -29,7 +29,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "times": ["08:30", "13:30", "19:30"],
         "timezone": "Asia/Shanghai",
     },
-    "limits": {"max_candidates": 6, "max_drafts": 9, "min_score": 0.34},
+    "limits": {"max_candidates": 6, "max_drafts": 9, "min_score": 0.30},
     "sources": {
         "github": {
             "enabled": True,

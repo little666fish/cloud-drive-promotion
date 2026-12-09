@@ -11,7 +11,8 @@ router = APIRouter(prefix="/api", tags=["content"])
 
 
 def _with_url(draft: dict) -> dict:
-    path = draft.get("image_path") or ""
+    path = str(draft.get("image_path") or "").replace("\\", "/")
+    draft["image_path"] = path
     draft["image_url"] = f"/media/cards/{path.rsplit('/', 1)[-1]}" if path else ""
     return draft
 

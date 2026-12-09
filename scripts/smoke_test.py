@@ -45,12 +45,12 @@ def main() -> int:
             created = client.post(
                 "/api/resources",
                 json={
-                    "title": "AI 工具与效率软件合集",
+                    "title": "示例资源：AI 工具与效率软件合集",
                     "keywords": "AI,工具,开源,效率,自动化,agent,open source,cli,productivity,模型",
                     "share_url": "https://pan.quark.cn/s/smoke-test-demo",
                     "share_code": "8k2d",
                     "category": "AI 工具",
-                    "note": "冒烟测试自动创建",
+                    "note": "示例资源，请替换成你自己的夸克分享链接",
                 },
             )
             check("创建资源", created.status_code == 200, str(created.status_code))
@@ -72,8 +72,14 @@ def main() -> int:
                 break
             time.sleep(3)
         check("运行已结束", run.get("status") in {"success", "partial", "failed"}, str(run.get("status")))
-        check("产出草稿", int(run.get("drafts", 0)) > 0, f"drafts={run.get('drafts')}")
-        check("投放有成功记录", int(run.get("published", 0)) > 0, f"published={run.get('published')}")
+        exhausted = int(run.get("drafts", 0)) == 0
+        if exhausted:
+            # 同一批素材当天已用过时，第二轮不产出新稿是预期行为
+            check("无新素材时优雅结束", "素材" in (run.get("note") or ""), str(run.get("note")))
+            check("无新素材仍重建资源站", int(run.get("published", 0)) > 0, f"published={run.get('published')}")
+        else:
+            check("产出草稿", int(run.get("drafts", 0)) > 0, f"drafts={run.get('drafts')}")
+            check("投放有成功记录", int(run.get("published", 0)) > 0, f"published={run.get('published')}")
         events = client.get(f"/api/runs/{run_id}").json().get("events", [])
         check("事件流非空", len(events) > 0, f"{len(events)} 条")
 
@@ -86,6 +92,7 @@ def main() -> int:
             check("正文非空", len(detail.get("body", "")) > 20, f"{len(detail.get('body', ''))} 字")
             check("包含分享链接", "pan.quark.cn" in detail.get("body", ""))
             check("有配图", bool(detail.get("image_url")), detail.get("image_url", ""))
+            check("配图路径规范", "\\" not in detail.get("image_url", ""), detail.get("image_url", ""))
             if detail.get("image_url"):
                 image = client.get(detail["image_url"])
                 check("配图可访问", image.status_code == 200 and len(image.content) > 10_000,
@@ -116,6 +123,33 @@ def main() -> int:
         for asset in ("/static/style.css", "/static/js/app.js"):
             resp = client.get(asset)
             check(f"静态资源 {asset}", resp.status_code == 200, str(resp.status_code))
+
+        print("9. 设置回写与批量导入")
+        current = client.get("/api/settings").json()["settings"]
+        original_times = list(current["schedule"]["times"])
+        probe = ["09:15", "18:45", "21:05"]
+        payload = {**current, "schedule": {**current["schedule"], "times": probe}}
+        saved = client.put("/api/settings", json={"payload": payload}).json()
+        jobs = [job["time"] for job in saved.get("scheduler", {}).get("jobs", [])]
+        check("调度时间已重建", jobs == probe, str(jobs))
+        restored = {**current, "schedule": {**current["schedule"], "times": original_times}}
+        back = client.put("/api/settings", json={"payload": restored}).json()
+        check("调度时间可还原", [j["time"] for j in back["scheduler"]["jobs"]] == original_times)
+        masked = client.get("/api/settings").json()["settings"]["llm"]["api_key"]
+        check("密钥不被明文回传", not masked or "****" in masked, masked or "空")
+
+        csv_text = (
+            "title,keywords,share_url,share_code,category\n"
+            "导入测试资源,测试导入,https://pan.quark.cn/s/import-test,ab12,测试\n"
+        )
+        imported = client.post("/api/resources/import", json={"text": csv_text, "format": "auto"}).json()
+        check("CSV 导入成功", imported.get("created") == 1, str(imported))
+        leftovers = [r for r in client.get("/api/resources").json()["items"] if r["title"] == "导入测试资源"]
+        check("导入资源可查到", len(leftovers) == 1)
+        for row in leftovers:
+            client.delete(f"/api/resources/{row['id']}")
+        remaining = [r for r in client.get("/api/resources").json()["items"] if r["title"] == "导入测试资源"]
+        check("导入资源可删除", not remaining)
 
     print()
     print(f"通过 {len(PASS)} 项，失败 {len(FAIL)} 项")
