@@ -203,9 +203,9 @@ class PipelineRunner:
         if resource.get("category"):
             lines.append(f"分类：{resource['category']}")
         if item.title:
-            lines.append(f"素材：{item.title[:46]}")
+            lines.append(f"素材：{_brief(item.title, 46)}")
         if item.summary:
-            lines.append(item.summary[:52])
+            lines.append(_brief(item.summary, 58))
         if item.tags:
             lines.append("标签：" + " / ".join(item.tags[:4]))
         try:
@@ -303,8 +303,18 @@ class PipelineRunner:
             return PublishResult(status=PUBLISH_FAILED, message=f"{type(exc).__name__}: {exc}")
 
 
-# ---------------------------------------------------------------- 后台线程入口
+def _brief(text: str, limit: int) -> str:
+    """截到 limit 以内；英文尽量在空格处断开，避免出现半个单词。"""
+    clean = " ".join(str(text or "").split())
+    if len(clean) <= limit:
+        return clean
+    head = clean[:limit]
+    if head and head[-1].isascii() and " " in head:
+        head = head.rsplit(" ", 1)[0]
+    return head.rstrip(" ,.;:-") + "…"
 
+
+# ---------------------------------------------------------------- 后台线程入口
 
 def launch(settings: Settings, trigger: str = "manual") -> tuple[int, bool]:
     """在后台线程跑一轮，立即返回。"""

@@ -55,7 +55,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "api_key": "",
         "model": "deepseek-flash",
         "temperature": 0.8,
-        "max_tokens": 1600,
+        "max_tokens": 2600,
         "timeout": 90,
         "extra_body": {"thinking": {"type": "disabled"}},
     },

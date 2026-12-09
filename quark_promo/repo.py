@@ -435,7 +435,7 @@ def overview(range_key: str, anchor: str | None) -> dict[str, Any]:
         links = conn.execute(
             """SELECT COUNT(DISTINCT d.resource_id) AS c
                FROM publishes p JOIN drafts d ON d.id = p.draft_id
-               WHERE p.status = 'success' AND p.created_at >= ? AND p.created_at < ?
+               WHERE p.status IN ('success','manual') AND p.created_at >= ? AND p.created_at < ?
                  AND d.resource_id IS NOT NULL""",
             (start, end),
         ).fetchone()["c"]
