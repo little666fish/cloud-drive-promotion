@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+data/promo.db
+data/promo.db-*
+data/cards/*.png
+output/*
+public/index.html
+public/data.json
+config.json
+logs/
+*.log
+.DS_Store
+node_modules/
