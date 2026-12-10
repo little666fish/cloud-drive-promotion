@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -293,6 +294,9 @@ a { color: var(--brand); text-decoration: none; }
 </html>
 """
 
+# 模板与样式一旦改动就会改变指纹，调度运行才会重建站点。
+_TEMPLATE_HASH = hashlib.sha1((_PAGE + _EMPTY_STATE).encode("utf-8")).hexdigest()[:12]
+
 
 class LocalSitePublisher(BasePublisher):
     name = "local_site"
@@ -311,10 +315,7 @@ class LocalSitePublisher(BasePublisher):
     def _rebuild(
         self, *, resources: list[dict[str, Any]], settings: Settings
     ) -> PublishResult:
-        cfg = settings.channel(self.name)
-        title = as_text(cfg.get("title")) or "夸克资源速递"
-        subtitle = as_text(cfg.get("subtitle")) or "每日更新，点开即存"
-        items = _collect(resources)
+        title, subtitle, items = _content(resources, settings)
         payload = _payload(title=title, subtitle=subtitle, items=items)
         page = _render_page(payload)
         data_text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
@@ -343,6 +344,28 @@ class LocalSitePublisher(BasePublisher):
 
 
 # ---------------------------------------------------------------- 渲染
+
+
+def _content(
+    resources: list[dict[str, Any]] | None, settings: Settings
+) -> tuple[str, str, list[dict[str, Any]]]:
+    """渲染用的归一化内容：站点标题 + 副标题 + 资源卡片字段。"""
+    cfg = settings.channel("local_site")
+    title = as_text(cfg.get("title")) or "夸克资源速递"
+    subtitle = as_text(cfg.get("subtitle")) or "每日更新，点开即存"
+    items = _collect(resources)
+    return title, subtitle, items
+
+
+def fingerprint(resources: list[dict[str, Any]] | None, settings: Settings) -> str:
+    """资源站内容指纹：渲染用的归一化内容 + 模板指纹，无变化则跳过重建。"""
+    title, subtitle, items = _content(resources, settings)
+    blob = json.dumps(
+        {"template": _TEMPLATE_HASH, "title": title, "subtitle": subtitle, "items": items},
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    return hashlib.sha1(blob.encode("utf-8")).hexdigest()
 
 
 def _collect(resources: list[dict[str, Any]] | None) -> list[dict[str, Any]]:

@@ -4,6 +4,7 @@ __pycache__/
 venv/
 data/promo.db
 data/promo.db-*
+data/promo.db.bak-*
 data/cards/*.png
 output/*
 public/index.html

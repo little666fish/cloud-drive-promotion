@@ -5,8 +5,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import threading
 from typing import Callable
 
@@ -26,6 +24,7 @@ from .pipeline.card import render_card
 from .pipeline.llm import LLMClient
 from .pipeline.matcher import best_match
 from .pipeline.writer import write_draft
+from .publishers import local_site as local_site_publisher
 from .publishers.registry import enabled as enabled_publishers
 from .publishers.registry import get as get_publisher
 from .sources.registry import collect
@@ -258,7 +257,7 @@ class PipelineRunner:
         for publisher in enabled_publishers(self.settings):
             name = publisher.name
             if name == "local_site":
-                signature = _site_signature(resources, self.settings)
+                signature = local_site_publisher.fingerprint(resources, self.settings)
                 if signature == repo.get_meta("site_signature") and (PUBLIC_DIR / "index.html").exists():
                     event("info", "publish", f"{publisher.label}：资源未变化，跳过重建")
                     continue
@@ -327,29 +326,6 @@ class PipelineRunner:
             return call()
         except Exception as exc:
             return PublishResult(status=PUBLISH_FAILED, message=f"{type(exc).__name__}: {exc}")
-
-
-def _site_signature(resources: list[dict], settings: Settings) -> str:
-    """资源站内容指纹：资源集合 + 站点标题，用来跳过没有变化的重建。"""
-    cfg = settings.channel("local_site")
-    payload = {
-        "title": cfg.get("title"),
-        "subtitle": cfg.get("subtitle"),
-        "resources": [
-            [
-                r.get("id"),
-                r.get("title"),
-                r.get("keywords"),
-                r.get("category"),
-                r.get("share_url"),
-                r.get("share_code"),
-                r.get("updated_at"),
-            ]
-            for r in resources
-        ],
-    }
-    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
-    return hashlib.sha1(raw).hexdigest()
 
 
 def _brief(text: str, limit: int) -> str:

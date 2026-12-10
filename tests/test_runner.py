@@ -10,9 +10,10 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from quark_promo import db, repo, runner  # noqa: E402
+from quark_promo import config, db, repo, runner  # noqa: E402
 from quark_promo.config import DEFAULT_CONFIG, Settings, _deep_merge  # noqa: E402
 from quark_promo.models import RawItem  # noqa: E402
+from quark_promo.publishers import export as export_mod  # noqa: E402
 from quark_promo.publishers import local_site as local_site_mod  # noqa: E402
 
 ITEMS = [
@@ -36,11 +37,15 @@ ITEMS = [
 class RunnerTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
-        base = Path(self.tmp.name)
+        # resolve() 消除 Windows 8.3 短路径（ADMINI~1），否则 export._resolve_base 的越界校验会误判。
+        base = Path(self.tmp.name).resolve()
         self._orig_db = db.DB_PATH
         self._orig_cards = runner.CARD_DIR
         self._orig_public = runner.PUBLIC_DIR
         self._orig_ls_public = local_site_mod.PUBLIC_DIR
+        self._orig_export_root = export_mod.ROOT
+        self._real_output = config.ROOT / "output"
+        self._real_output_before = self._snapshot(self._real_output)
         db.DB_PATH = base / "test.db"
         db.init_db(db.DB_PATH)
         runner.CARD_DIR = base / "cards"
@@ -49,6 +54,7 @@ class RunnerTest(unittest.TestCase):
         public_dir.mkdir()
         runner.PUBLIC_DIR = public_dir
         local_site_mod.PUBLIC_DIR = public_dir
+        export_mod.ROOT = base
 
         self.settings = Settings(
             _deep_merge(
@@ -80,7 +86,16 @@ class RunnerTest(unittest.TestCase):
         runner.CARD_DIR = self._orig_cards
         runner.PUBLIC_DIR = self._orig_public
         local_site_mod.PUBLIC_DIR = self._orig_ls_public
+        export_mod.ROOT = self._orig_export_root
         self.tmp.cleanup()
+        added = self._snapshot(self._real_output) - self._real_output_before
+        self.assertEqual(
+            sorted(added), [], "测试往仓库真实 output/ 写了文件，导出目录没有隔离"
+        )
+
+    @staticmethod
+    def _snapshot(directory: Path) -> set[Path]:
+        return set(directory.rglob("*")) if directory.exists() else set()
 
     def _run_once(self) -> dict:
         with patch.object(runner, "collect", lambda settings, on_event: list(ITEMS)):
@@ -122,6 +137,26 @@ class RunnerTest(unittest.TestCase):
         self.assertIn("素材", second["note"])
         self.assertEqual(repo.list_drafts("day", None, size=50)["total"], 8)
 
+    def test_resaving_unchanged_resource_does_not_rebuild_site(self) -> None:
+        """面板里原样保存一条资源不该算一次投放。"""
+        self._run_once()
+        resource = repo.list_resources()[0]
+        repo.update_resource(
+            int(resource["id"]),
+            {
+                "title": resource["title"],
+                "keywords": resource["keywords"],
+                "share_url": resource["share_url"],
+                "share_code": resource["share_code"],
+                "category": resource["category"],
+                "note": resource["note"],
+            },
+        )
+        with patch.object(runner, "collect", lambda settings, on_event: []):
+            run_id, _ = runner.PipelineRunner(self.settings).run("manual")
+        run = repo.get_run(run_id) or {}
+        self.assertEqual(run["published"], 0)
+
     def test_site_rebuilds_when_resources_change(self) -> None:
         self._run_once()
         resource = repo.list_resources()[0]
@@ -132,6 +167,28 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(run["published"], 1)
         page = runner.PUBLIC_DIR / "index.html"
         self.assertIn("改名后的资源合集", page.read_text(encoding="utf-8"))
+
+    def test_site_rebuilds_when_template_changes(self) -> None:
+        """模板或样式升级后，即使资源未变也应重建资源站。"""
+        self._run_once()
+        with patch.object(local_site_mod, "_TEMPLATE_HASH", "changed"), patch.object(
+            runner, "collect", lambda settings, on_event: []
+        ):
+            run_id, _ = runner.PipelineRunner(self.settings).run("manual")
+        run = repo.get_run(run_id) or {}
+        self.assertEqual(run["published"], 1)
+
+    def test_site_rebuilds_when_note_changes(self) -> None:
+        """备注属于渲染内容，变化应触发重建并写进页面。"""
+        self._run_once()
+        resource = repo.list_resources()[0]
+        repo.update_resource(int(resource["id"]), {"note": "新的备注"})
+        with patch.object(runner, "collect", lambda settings, on_event: []):
+            run_id, _ = runner.PipelineRunner(self.settings).run("manual")
+        run = repo.get_run(run_id) or {}
+        self.assertEqual(run["published"], 1)
+        page = runner.PUBLIC_DIR / "index.html"
+        self.assertIn("新的备注", page.read_text(encoding="utf-8"))
 
     def test_run_without_resources_fails_cleanly(self) -> None:
         for row in repo.list_resources():
