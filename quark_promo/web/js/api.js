@@ -45,14 +45,16 @@ async function request(path, options = {}) {
   }
 
   if (!response.ok) {
-    const detail =
-      (data && (data.detail || data.error || data.message)) ||
-      (typeof data === "string" && data.trim()) ||
-      `请求失败（HTTP ${response.status}）`;
+    const rawDetail = data && (data.detail || data.error || data.message);
+    const detail = Array.isArray(rawDetail)
+      ? rawDetail.map((item) => item.msg || item.message || JSON.stringify(item)).join("；")
+      : rawDetail && typeof rawDetail === "object"
+        ? JSON.stringify(rawDetail)
+        : rawDetail || (typeof data === "string" && data.trim()) || `请求失败（HTTP ${response.status}）`;
     throw new ApiError(String(detail), response.status);
   }
 
-  if (data && typeof data === "object" && data.ok === false) {
+  if (data && typeof data === "object" && data.ok === false && !options.allowOkFalse) {
     throw new ApiError(
       String(data.detail || data.error || data.message || "操作失败"),
       response.status,
@@ -139,4 +141,24 @@ export function saveSettings(payload) {
 
 export function channels() {
   return request("/api/channels");
+}
+
+export function quarkStatus() {
+  return request("/api/quark/status");
+}
+
+export function quarkLogin() {
+  return request("/api/quark/login", { method: "POST" });
+}
+
+export function quarkFiles(fid = "0") {
+  return request(`/api/quark/files${query({ fid })}`);
+}
+
+export function quarkShare(payload) {
+  return request("/api/quark/share", {
+    method: "POST",
+    body: payload,
+    allowOkFalse: true,
+  });
 }

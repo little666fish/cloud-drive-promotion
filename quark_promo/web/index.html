@@ -41,6 +41,10 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
           <span>资源库</span>
         </a>
+        <a class="nav-item" href="#/quark" data-nav="quark" title="夸克网盘">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18h9.5a4 4 0 0 0 .5-7.97A6 6 0 0 0 5.2 11.6 3.5 3.5 0 0 0 7 18z"/><path d="M9 14h6"/></svg>
+          <span>夸克网盘</span>
+        </a>
         <a class="nav-item" href="#/settings" data-nav="settings" title="设置">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg>
           <span>设置</span>
@@ -55,13 +59,13 @@
 
     <div class="main">
       <header class="toolbar">
-        <div class="seg" role="group" aria-label="统计范围">
+        <div class="seg" id="range-seg" role="group" aria-label="统计范围">
           <button type="button" class="seg-btn" data-range="day" aria-pressed="true">日</button>
           <button type="button" class="seg-btn" data-range="month" aria-pressed="false">月</button>
           <button type="button" class="seg-btn" data-range="year" aria-pressed="false">年</button>
         </div>
 
-        <label class="date-field">
+        <label class="date-field" id="anchor-field">
           <span class="sr-only">锚点日期</span>
           <input id="anchor-input" type="date" aria-label="锚点日期">
         </label>

@@ -160,20 +160,38 @@ def status(settings: Settings, use_cache: bool = True) -> dict[str, Any]:
 
 
 def _normalize_user(raw: dict[str, Any]) -> dict[str, Any]:
+    """官方返回分两层：userInfo 里是昵称，vipInfo 里是会员与容量。"""
+    user = raw.get("userInfo") or raw.get("user_info") or {}
+    vip = raw.get("vipInfo") or raw.get("vip_info") or {}
+    merged: dict[str, Any] = {}
+    for part in (raw, user if isinstance(user, dict) else {}, vip if isinstance(vip, dict) else {}):
+        merged.update(part)
+
     def pick(*keys: str) -> Any:
         for key in keys:
-            if raw.get(key) not in (None, ""):
-                return raw[key]
+            if merged.get(key) not in (None, ""):
+                return merged[key]
         return None
 
-    total = pick("total_capacity", "totalCapacity", "capacity")
-    used = pick("used_capacity", "usedCapacity", "used")
+    member = pick("vipType", "member_type", "memberType", "vip_type", "vipType")
     return {
         "nickname": pick("nick_name", "nickname", "user_name", "username", "name") or "夸克账号",
-        "member": pick("member_type", "memberType", "vip_type", "vipType") or "",
-        "total": _size(total),
-        "used": _size(used),
+        "member": _member_label(member),
+        "total": _size(pick("capacity", "total_capacity", "totalCapacity")),
+        "used": _size(pick("used", "used_capacity", "usedCapacity")),
     }
+
+
+def _member_label(value: Any) -> str:
+    text = str(value or "").strip()
+    mapping = {
+        "NORMAL": "普通用户",
+        "VIP": "会员",
+        "SVIP": "超级会员",
+        "SVIP_PLUS": "SVIP+",
+        "SUPER": "超级会员",
+    }
+    return mapping.get(text.upper(), text)
 
 
 def _size(value: Any) -> str:
@@ -242,6 +260,24 @@ def login_start(settings: Settings) -> dict[str, Any]:
     return {"ok": True, "state": "running", "message": "已打开浏览器，请在页面里完成夸克账号授权"}
 
 
+def login_with_token(settings: Settings, token: str) -> dict[str, Any]:
+    """浏览器授权失败时的兜底：用授权页回调里的 code 完成登录。"""
+    payload = _invoke(settings, ["login", "--token", token.strip()], timeout=120)
+    code = payload.get("code")
+    if code not in (0, -118):
+        raise QuarkError(str(payload.get("msg") or "授权码无效或已过期"), code=code if isinstance(code, int) else None)
+    message = str((payload.get("data") or {}).get("msg") or payload.get("msg") or "授权完成")
+    with _LOGIN_LOCK:
+        _LOGIN.update(
+            state="done",
+            message=message,
+            finished_at=time.strftime("%Y-%m-%d %H:%M:%S"),
+        )
+    _STATUS_CACHE["at"] = 0.0
+    _STATUS_CACHE["data"] = None
+    return {"ok": True, "state": "done", "message": message}
+
+
 # ---------------------------------------------------------------- 文件浏览
 
 
@@ -295,7 +331,7 @@ def _collect_files(node: Any, depth: int = 0) -> list[dict[str, Any]]:
         return []
     found: list[dict[str, Any]] = []
     if isinstance(node, dict):
-        if node.get("fid") and ("file_name" in node or "name" in node):
+        if node.get("fid") and any(key in node for key in ("filename", "file_name", "name")):
             found.append(node)
         for key in ("file_list", "files", "items", "list", "data"):
             if key in node:
@@ -310,16 +346,41 @@ def _normalize_file(item: dict[str, Any]) -> dict[str, Any]:
     directory = item.get("dir")
     if directory is None:
         directory = item.get("is_dir")
-    if directory is None:
-        directory = item.get("file_type") == 0
+    if directory is None and item.get("file_type") is not None:
+        # 夸克把文件夹标成 "0"，文件标成 "1"
+        directory = str(item.get("file_type")) == "0"
+    name = item.get("filename") or item.get("file_name") or item.get("name") or ""
     return {
         "fid": str(item.get("fid") or ""),
-        "name": str(item.get("file_name") or item.get("name") or ""),
+        "name": str(name),
         "is_dir": bool(directory),
-        "size": int(item.get("size") or 0),
-        "updated_at": str(item.get("updated_at") or item.get("created_at") or ""),
-        "child_count": item.get("include_items") or item.get("child_count") or 0,
+        "size": _int(item.get("size")),
+        "updated_at": _timestamp(item.get("updated_at") or item.get("created_at")),
+        "child_count": _int(item.get("includeItems") or item.get("include_items") or item.get("child_count")),
     }
+
+
+def _int(value: Any) -> int:
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _timestamp(value: Any) -> str:
+    """夸克返回毫秒时间戳，面板要可读字符串。"""
+    if value in (None, ""):
+        return ""
+    text = str(value)
+    if text.isdigit():
+        seconds = int(text)
+        if seconds > 10_000_000_000:
+            seconds //= 1000
+        try:
+            return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(seconds))
+        except (OverflowError, OSError):
+            return ""
+    return text[:19].replace("T", " ")
 
 
 # ---------------------------------------------------------------- 分享

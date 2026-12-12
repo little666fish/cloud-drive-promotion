@@ -1,5 +1,9 @@
 const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 export function esc(value) { return String(value ?? "").replace(/[&<>"']/g, (char) => ESCAPES[char]); }
+export function linkify(value) {
+  const escaped = esc(value);
+  return new SafeHtml(escaped.replace(/(https?:\/\/[^\s<]+)/g, (url) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`));
+}
 
 class SafeHtml {
   constructor(text) { this.text = text; }
@@ -81,6 +85,27 @@ function mediaUrl(path) {
   return name ? `/media/cards/${encodeURIComponent(name)}` : "";
 }
 const emptyState = (title, text) => html`<div class="empty-state"><strong>${title}</strong><p>${text}</p></div>`;
+const QUARK_EXPIRY = [[1, "永久"], [2, "1 天"], [3, "7 天"], [4, "30 天"], [5, "60 天"], [6, "100 天"], [7, "180 天"]];
+function fmtBytes(value) {
+  let size = Number(value) || 0;
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let index = 0;
+  while (size >= 1024 && index < units.length - 1) { size /= 1024; index += 1; }
+  return index === 0 ? `${Math.round(size)} B` : `${size.toFixed(1)} ${units[index]}`;
+}
+function fmtQuarkTime(value) {
+  const text = String(value ?? "").trim();
+  if (!text) return "—";
+  if (/^\d{10,13}$/.test(text)) {
+    const date = new Date(text.length === 13 ? Number(text) : Number(text) * 1000);
+    if (!Number.isNaN(date.getTime())) {
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    }
+  }
+  const normalized = text.replace("T", " ");
+  return normalized.length >= 16 ? normalized.slice(0, 16) : normalized;
+}
+const quarkFolderIcon = () => html`<svg class="quark-folder-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`;
 
 export function loadingView(message = "正在加载…") {
   return html`
@@ -373,6 +398,211 @@ export function confirmModal({ message, confirmLabel = "确认" }) {
       <div class="modal-body"><p style="margin:0;line-height:1.8">${message}</p></div>
       <div class="modal-footer"><button type="button" class="btn ghost" data-action="close-modal">取消</button><button type="button" class="btn danger" id="confirm-action">${confirmLabel}</button></div>
     </div></div>`;
+}
+
+/* 夸克网盘 */
+export function quarkAccountCard(model) {
+  const status = model.status;
+  const statusError = model.statusError || "";
+  if (!status && model.statusLoading) {
+    return html`<section class="panel card quark-card" id="quark-account"><div class="loading-block">正在读取夸克账号状态…</div></section>`;
+  }
+  if (!status) {
+    return html`<section class="panel card quark-card" id="quark-account">
+      <div class="quark-account-head"><div><h2>夸克网盘账号</h2><p class="view-sub">授权后可以直接浏览网盘目录并生成分享链接</p></div><div class="view-meta"><span class="chip chip-failed">状态未知</span></div></div>
+      <div class="quark-account-body"><div class="quark-alert error" style="margin:0"><div><strong>无法读取账号状态</strong><p>${statusError || "请检查本地服务后重试"}</p></div><button type="button" class="btn tiny" data-action="quark-retry">重试</button></div></div>
+    </section>`;
+  }
+  const login = status.login || {};
+  const running = login.state === "running";
+  const failed = login.state === "failed";
+  const installed = Boolean(status.installed);
+  const logged = Boolean(status.logged_in);
+  const user = status.user || {};
+  const loginLabel = logged ? "已登录" : running ? "授权中" : failed ? "授权失败" : "未登录";
+  const loginClass = logged ? "chip-success" : running ? "chip-running" : failed ? "chip-failed" : "chip-neutral";
+  const loginMessage = running ? (login.message || "等待浏览器授权…") : failed ? (login.message || "授权未完成") : (status.message || "尚未登录夸克网盘");
+  const userCells = [
+    ["昵称", user.nickname || "夸克账号"],
+    ["会员", user.member || "普通用户"],
+  ];
+  if (user.total) userCells.push(["总容量", user.total]);
+  if (user.used) userCells.push(["已用容量", user.used]);
+  return html`<section class="panel card quark-card" id="quark-account">
+    <div class="quark-account-head">
+      <div><h2>夸克网盘账号</h2><p class="view-sub">通过本机夸克 CLI 读取账号与目录，授权信息不会离开本机</p></div>
+      <div class="view-meta">
+        <span class="chip ${installed ? "chip-success" : "chip-failed"}">${installed ? "已安装" : "未安装"}</span>
+        <span class="chip ${loginClass}">${loginLabel}</span>
+        ${status.cli_version ? html`<span class="badge mono">CLI ${status.cli_version}</span>` : ""}
+      </div>
+    </div>
+    <div class="quark-account-body">
+      ${!installed ? html`
+        <div class="quark-install">
+          <div class="quark-install-row">
+            <span class="muted">安装命令</span>
+            <code class="quark-command">python scripts/install_quark_cli.py</code>
+            <button type="button" class="btn tiny" data-action="copy-field" data-copy="python scripts/install_quark_cli.py" data-label="安装命令">复制命令</button>
+          </div>
+          <p class="quark-hint">安装完成后刷新本页即可登录授权并浏览网盘目录。</p>
+        </div>` : ""}
+      ${logged ? html`
+        <div class="quark-user-grid">${userCells.map(([label, value]) => html`<div><span>${label}</span><b class="${label.includes("容量") ? "mono" : ""}">${value}</b></div>`)}</div>` : ""}
+      ${installed && !logged ? html`
+        <div class="quark-login-panel">
+          <div class="quark-login-copy">
+            <p class="quark-message ${failed ? "error" : ""}">${linkify(loginMessage)}</p>
+            ${status.message && loginMessage !== status.message ? html`<p class="quark-message muted" style="margin-top:4px">${linkify(status.message)}</p>` : ""}
+          </div>
+          <button type="button" class="btn primary" data-action="quark-login" ${running ? raw("disabled") : ""}>${running ? "等待浏览器授权…" : failed ? "重新授权" : "登录夸克网盘"}</button>
+        </div>` : ""}
+    </div>
+  </section>`;
+}
+
+function quarkLoginAlert(model) {
+  const status = model.status || {};
+  const login = status.login || {};
+  const running = login.state === "running";
+  const failed = login.state === "failed";
+  const message = failed ? (login.message || "授权未完成") : (running ? (login.message || "等待浏览器授权…") : (status.message || "未登录，请先完成登录授权。"));
+  return html`<div class="quark-alert">
+    <div><strong>未登录夸克网盘</strong><p>${linkify(message)}</p>${failed && status.message ? html`<p class="muted">${linkify(status.message)}</p>` : ""}</div>
+    <button type="button" class="btn tiny" data-action="quark-login" ${running ? raw("disabled") : ""}>${running ? "等待授权…" : "去登录"}</button>
+  </div>`;
+}
+
+function quarkBreadcrumbs(crumbs) {
+  const path = Array.isArray(crumbs) && crumbs.length ? crumbs : [{ fid: "0", name: "根目录" }];
+  return html`<nav class="quark-breadcrumbs" aria-label="网盘目录路径">${path.map((crumb, index) => html`${index ? html`<span class="quark-crumb-sep">/</span>` : ""}<button type="button" class="quark-crumb ${index === path.length - 1 ? "is-current" : ""}" data-action="quark-crumb" data-fid="${crumb.fid}" title="${crumb.name}">${crumb.name}</button>`)}</nav>`;
+}
+
+function quarkFilesTable(model) {
+  const selected = model.selected;
+  const items = model.files.items || [];
+  return html`<div class="table-wrap"><table class="data-table table-wide quark-files-table">
+    <thead><tr><th class="quark-check-col"></th><th>名称</th><th>类型</th><th>大小</th><th>更新时间</th></tr></thead>
+    <tbody>${items.map((item) => {
+      const checked = selected.has(item.fid);
+      return html`<tr class="${checked ? "is-selected" : ""}">
+        <td class="quark-check-col"><label class="quark-row-check"><input type="checkbox" data-action="quark-select" data-fid="${item.fid}" data-name="${item.name || ""}" ${raw(checked ? "checked" : "")} aria-label="选择 ${item.name || "未命名条目"}"></label></td>
+        <td>${item.is_dir
+          ? html`<button type="button" class="quark-file-name is-dir" data-action="quark-open" data-fid="${item.fid}" title="进入 ${item.name || "文件夹"}">${quarkFolderIcon()}<span>${item.name || "未命名文件夹"}</span></button><span class="quark-child-count">${num(item.child_count)} 项</span>`
+          : html`<span class="quark-file-name"><span>${item.name || "未命名文件"}</span></span>`}</td>
+        <td><span class="badge">${item.is_dir ? "文件夹" : "文件"}</span></td>
+        <td class="mono">${item.is_dir ? "—" : fmtBytes(item.size)}</td>
+        <td class="mono" title="${item.updated_at || ""}">${fmtQuarkTime(item.updated_at)}</td>
+      </tr>`;
+    })}</tbody>
+  </table></div>`;
+}
+
+function quarkFilesSection(model) {
+  const status = model.status;
+  const items = model.files.items || [];
+  const selectedInCurrent = items.filter((item) => model.selected.has(item.fid)).length;
+  const allSelected = items.length > 0 && selectedInCurrent === items.length;
+  let content;
+  if (!status) {
+    content = model.statusLoading
+      ? tableLoading("正在读取账号状态…")
+      : html`<div class="quark-alert error"><div><strong>无法读取账号状态</strong><p>${model.statusError || "请先检查本地服务"}</p></div><button type="button" class="btn tiny" data-action="quark-retry">重试</button></div>`;
+  } else if (!status.installed) {
+    content = emptyState("尚未安装夸克网盘 CLI", "复制上方安装命令执行，完成后刷新页面。");
+  } else if (!status.logged_in) {
+    content = quarkLoginAlert(model);
+  } else if (model.error) {
+    content = html`<div class="quark-alert error"><div><strong>目录加载失败</strong><p>${model.error.message || "请稍后重试"}</p></div><button type="button" class="btn tiny" data-action="quark-login">去登录</button></div>`;
+  } else if (model.filesLoading) {
+    content = tableLoading("加载中…");
+  } else if (!items.length) {
+    content = emptyState("这个文件夹是空的", "返回上级目录，或选择其他文件夹。");
+  } else {
+    content = quarkFilesTable(model);
+  }
+  return html`<section class="panel card quark-card quark-files">
+    <div class="panel-head"><div><h2>目录浏览</h2><span class="panel-sub">共 ${num(model.files.count)} 项${model.files.has_more ? " · 还有更多" : ""}</span></div></div>
+    <div class="quark-dirbar">
+      ${quarkBreadcrumbs(model.crumbs)}
+      <div class="quark-dir-meta">
+        <label class="quark-select-all"><input id="quark-select-all" type="checkbox" ${raw(allSelected ? "checked" : "")} ${raw(!status || !status.logged_in || !items.length ? "disabled" : "")}>全选当前目录</label>
+        <span>已选 <b class="mono" data-quark-selected-count>${model.selected.size}</b> 项</span>
+        <button type="button" class="btn tiny ghost" data-action="quark-up" ${raw(!status || !status.logged_in || !model.crumbs || model.crumbs.length <= 1 || model.filesLoading ? "disabled" : "")}>上级目录</button>
+      </div>
+    </div>
+    ${content}
+  </section>`;
+}
+
+export function quarkShareResult(result) {
+  if (!result) return "";
+  const created = Array.isArray(result.created) ? result.created : [];
+  const failed = Array.isArray(result.failed) ? result.failed : [];
+  if (result.error) return html`<div class="quark-result"><div class="quark-result-error">${result.error}</div></div>`;
+  if (!created.length && !failed.length) return "";
+  return html`<div class="quark-result">
+    ${created.length ? html`<div class="quark-result-group">
+      <div class="quark-result-title"><span class="chip chip-success">已加入资源库 ${created.length} 条</span></div>
+      ${created.map((item) => {
+        const url = safeHref(item.share_url);
+        return html`<div class="quark-result-row">
+          <div class="quark-result-main">
+            <strong>${item.title || item.fid || "夸克资源"}</strong>
+            ${url ? html`<a class="quark-result-link" href="${url}" target="_blank" rel="noopener noreferrer">${item.share_url}</a>` : html`<span class="muted">链接无效</span>`}
+          </div>
+          <div class="quark-result-actions">
+            ${item.share_code ? html`<code class="code-tag">${item.share_code}</code><button type="button" class="btn tiny" data-action="copy-field" data-copy="${item.share_code}" data-label="提取码">复制提取码</button>` : ""}
+            ${url ? html`<button type="button" class="btn tiny" data-action="copy-field" data-copy="${item.share_url}" data-label="链接">复制链接</button>` : ""}
+          </div>
+        </div>`;
+      })}
+    </div>` : ""}
+    ${failed.length ? html`<div class="quark-result-group">
+      <div class="quark-result-title"><span class="chip chip-failed">${failed.length} 项失败</span></div>
+      ${failed.map((item) => html`<div class="quark-result-row failed">
+        <div class="quark-result-main"><strong>${item.name || item.fid || "未命名条目"}</strong><p>${item.message || "分享失败"}</p></div>
+      </div>`)}
+    </div>` : ""}
+  </div>`;
+}
+
+export function quarkShareSection(model) {
+  const status = model.status || {};
+  const logged = Boolean(status.logged_in);
+  const count = model.selected.size;
+  const form = model.form || {};
+  const canShare = logged && count > 0 && !model.sharing;
+  return html`<section class="panel card quark-card quark-share">
+    <div class="panel-head"><div><h2>分享设置</h2><span class="panel-sub">已选 <b class="mono" data-quark-selected-count>${count}</b> 项 · 单次最多 20 项</span></div></div>
+    <div class="quark-share-form">
+      <div class="field quark-url-types">
+        <span class="field-label">链接类型</span>
+        <div class="quark-radio-row">
+          <label class="quark-radio"><input type="radio" name="quark-url-type" value="2" ${raw(Number(form.urlType) !== 1 ? "checked" : "")}>私密链接（带提取码）</label>
+          <label class="quark-radio"><input type="radio" name="quark-url-type" value="1" ${raw(Number(form.urlType) === 1 ? "checked" : "")}>公开链接</label>
+        </div>
+      </div>
+      <label class="field"><span class="field-label">有效期</span><select class="input" id="quark-expired">${QUARK_EXPIRY.map(([value, label]) => html`<option value="${value}" ${raw(Number(form.expiredType) === value ? "selected" : "")}>${label}</option>`)}</select></label>
+      <label class="field"><span class="field-label">分类</span><input class="input" id="quark-category" maxlength="64" value="${form.category || ""}" placeholder="默认：夸克网盘"></label>
+      <label class="field"><span class="field-label">关键词</span><input class="input" id="quark-keywords" maxlength="300" value="${form.keywords || ""}" placeholder="留空则从文件夹名自动提取"></label>
+      <button type="button" class="btn primary quark-share-btn" data-action="quark-share" ${raw(canShare ? "" : "disabled")}>${model.sharing ? "生成中…" : "生成分享链接并入库"}</button>
+    </div>
+    <div id="quark-share-result" class="quark-result-slot">${quarkShareResult(model.shareResult)}</div>
+  </section>`;
+}
+
+export function quarkView(model) {
+  return html`
+    <div class="view-head">
+      <div><h1>夸克网盘</h1><p class="view-sub">授权后浏览自己的网盘目录，勾选文件夹批量生成分享链接并写入资源库</p></div>
+      <div class="view-meta"><a class="btn ghost tiny" href="#/resources">资源库 →</a></div>
+    </div>
+    <div class="quark-page">
+      ${quarkAccountCard(model)}
+      ${quarkFilesSection(model)}
+      ${quarkShareSection(model)}
+    </div>`;
 }
 
 /* 设置 */

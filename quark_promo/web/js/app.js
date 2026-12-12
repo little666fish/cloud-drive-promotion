@@ -1,7 +1,7 @@
 import * as api from "./api.js";
 import * as charts from "./charts.js";
 import * as views from "./views.js";
-const ROUTES = ["overview", "drafts", "runs", "resources", "settings"];
+const ROUTES = ["overview", "drafts", "runs", "resources", "quark", "settings"];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const viewEl = document.getElementById("view");
 const toastsEl = document.getElementById("toasts");
@@ -24,6 +24,14 @@ const state = {
   seqs: { overview: 0, drafts: 0, runs: 0, resources: 0, settings: 0 },
   loading: { overview: false, drafts: false, runs: false, resources: false, settings: false },
   draftQTimer: null, resourceQTimer: null, toastTimes: {},
+  quark: {
+    status: null, statusLoading: false, statusError: "",
+    files: { parent_fid: "0", count: 0, has_more: false, items: [] },
+    filesLoaded: false, filesLoading: false, filesSeq: 0, error: null,
+    crumbs: [{ fid: "0", name: "根目录" }], selected: new Map(),
+    form: { urlType: 2, expiredType: 1, category: "", keywords: "" },
+    shareResult: null, sharing: false, loginPolling: false, loginTimer: null,
+  },
 };
 function currentRoute() {
   const hash = location.hash.replace(/^#\/?/, "").split("?")[0];
@@ -55,7 +63,7 @@ function toast(message, kind = "info") {
   icon.textContent = kind === "success" ? "✓" : kind === "error" ? "!" : "i";
   const body = document.createElement("span");
   body.className = "toast-msg";
-  body.textContent = text;
+  views.render(body, views.linkify(text));
   node.append(icon, body);
   toastsEl.append(node);
   while (toastsEl.children.length > 5) toastsEl.firstElementChild.remove();
@@ -298,6 +306,290 @@ async function toggleResource(id, checked, input) {
     toast(errorText(error), "error");
   }
 }
+/* 夸克网盘 */
+const QUARK_ROOT = { fid: "0", name: "根目录" };
+const QUARK_SELECT_LIMIT = 20;
+
+function renderQuark() {
+  if (state.route !== "quark") return;
+  views.render(viewEl, views.quarkView(state.quark));
+  syncQuarkSelectionUI();
+}
+
+function patchQuarkAccount() {
+  if (state.route !== "quark") return;
+  const node = document.getElementById("quark-account");
+  if (node) views.render(node, views.quarkAccountCard(state.quark));
+}
+
+function syncQuarkSelectionUI() {
+  const q = state.quark;
+  document.querySelectorAll('[data-action="quark-select"]').forEach((input) => {
+    const checked = q.selected.has(input.dataset.fid);
+    input.checked = checked;
+    const row = input.closest("tr");
+    if (row) row.classList.toggle("is-selected", checked);
+  });
+  const items = q.files.items || [];
+  const currentSelected = items.filter((item) => q.selected.has(item.fid)).length;
+  const master = document.getElementById("quark-select-all");
+  if (master) {
+    master.checked = items.length > 0 && currentSelected === items.length;
+    master.indeterminate = currentSelected > 0 && currentSelected < items.length;
+    master.disabled = !items.length || !(q.status && q.status.logged_in);
+  }
+  document.querySelectorAll("[data-quark-selected-count]").forEach((node) => { node.textContent = String(q.selected.size); });
+  const button = document.querySelector('[data-action="quark-share"]');
+  if (button) {
+    button.disabled = !q.selected.size || !(q.status && q.status.logged_in) || q.sharing;
+    if (!q.sharing) button.textContent = "生成分享链接并入库";
+  }
+}
+
+async function loadQuarkStatus() {
+  const q = state.quark;
+  try {
+    q.status = await api.quarkStatus();
+    q.statusError = "";
+    return true;
+  } catch (error) {
+    q.statusError = errorText(error);
+    toast(errorText(error), "error");
+    return false;
+  }
+}
+
+async function goToQuarkDir(fid, crumbs, { notify = false } = {}) {
+  const q = state.quark;
+  const seq = ++q.filesSeq;
+  q.filesLoading = true;
+  q.error = null;
+  renderQuark();
+  try {
+    const result = await api.quarkFiles(fid);
+    if (seq !== q.filesSeq || state.route !== "quark") return false;
+    q.files = { ...result, items: Array.isArray(result.items) ? result.items : [] };
+    q.crumbs = crumbs && crumbs.length ? crumbs : [QUARK_ROOT];
+    q.filesLoaded = true;
+    if (notify) toast("目录已刷新", "success");
+    return true;
+  } catch (error) {
+    if (seq !== q.filesSeq) return false;
+    q.error = { message: errorText(error), status: error.status || 0 };
+    toast(errorText(error), "error");
+    return false;
+  } finally {
+    if (seq === q.filesSeq) { q.filesLoading = false; renderQuark(); }
+  }
+}
+
+async function enterQuark() {
+  const q = state.quark;
+  q.statusLoading = true;
+  renderQuark();
+  const ok = await loadQuarkStatus();
+  q.statusLoading = false;
+  if (!ok) { renderQuark(); return; }
+  if (q.status && q.status.login && q.status.login.state === "running") startQuarkLoginPolling();
+  if (q.status && q.status.logged_in && !q.filesLoaded && !q.filesLoading && !q.error) {
+    const crumb = q.crumbs[q.crumbs.length - 1] || QUARK_ROOT;
+    await goToQuarkDir(crumb.fid, q.crumbs);
+    return;
+  }
+  renderQuark();
+}
+
+async function refreshQuark({ notify = false } = {}) {
+  const q = state.quark;
+  const ok = await loadQuarkStatus();
+  if (!ok) { renderQuark(); return false; }
+  if (q.status && q.status.login && q.status.login.state === "running") startQuarkLoginPolling();
+  if (q.status && q.status.logged_in) {
+    const crumb = q.crumbs[q.crumbs.length - 1] || QUARK_ROOT;
+    const loaded = await goToQuarkDir(crumb.fid, q.crumbs);
+    if (notify && loaded) toast("夸克网盘已刷新", "success");
+    return loaded;
+  }
+  renderQuark();
+  if (notify) toast("夸克网盘已刷新", "success");
+  return true;
+}
+
+function openQuarkFolder(fid) {
+  const q = state.quark;
+  if (!(q.status && q.status.logged_in)) return;
+  const item = (q.files.items || []).find((entry) => String(entry.fid) === String(fid));
+  if (!item || !item.is_dir) return;
+  goToQuarkDir(item.fid, [...q.crumbs, { fid: item.fid, name: item.name || "未命名文件夹" }]);
+}
+
+function openQuarkCrumb(fid) {
+  const q = state.quark;
+  if (!(q.status && q.status.logged_in)) return;
+  const index = q.crumbs.findIndex((crumb) => String(crumb.fid) === String(fid));
+  if (index < 0) return;
+  const crumbs = q.crumbs.slice(0, index + 1);
+  goToQuarkDir(crumbs[index].fid, crumbs);
+}
+
+function quarkGoUp() {
+  const q = state.quark;
+  if (!(q.status && q.status.logged_in) || !q.crumbs || q.crumbs.length <= 1) return;
+  const crumbs = q.crumbs.slice(0, -1);
+  goToQuarkDir(crumbs[crumbs.length - 1].fid, crumbs);
+}
+
+function toggleQuarkSelect(input) {
+  const q = state.quark;
+  const fid = input.dataset.fid;
+  if (!fid) return;
+  if (input.checked) {
+    if (!q.selected.has(fid) && q.selected.size >= QUARK_SELECT_LIMIT) {
+      input.checked = false;
+      toast(`单次最多选择 ${QUARK_SELECT_LIMIT} 项`, "info");
+      return;
+    }
+    q.selected.set(fid, { fid, name: input.dataset.name || "夸克资源" });
+  } else {
+    q.selected.delete(fid);
+  }
+  syncQuarkSelectionUI();
+}
+
+function toggleQuarkSelectAll(checked) {
+  const q = state.quark;
+  const items = q.files.items || [];
+  let skipped = false;
+  if (checked) {
+    for (const item of items) {
+      if (q.selected.size >= QUARK_SELECT_LIMIT && !q.selected.has(item.fid)) { skipped = true; continue; }
+      q.selected.set(item.fid, { fid: item.fid, name: item.name || "夸克资源" });
+    }
+  } else {
+    for (const item of items) q.selected.delete(item.fid);
+  }
+  syncQuarkSelectionUI();
+  if (checked && skipped) toast(`单次最多选择 ${QUARK_SELECT_LIMIT} 项`, "info");
+}
+
+async function shareQuarkSelected() {
+  const q = state.quark;
+  if (q.sharing || !q.selected.size || !(q.status && q.status.logged_in)) return;
+  q.sharing = true;
+  const button = document.querySelector('[data-action="quark-share"]');
+  if (button) { button.disabled = true; button.textContent = "生成中…"; }
+  try {
+    const result = await api.quarkShare({
+      items: [...q.selected.values()].map((item) => ({ fid: item.fid, name: String(item.name || "").slice(0, 200) })),
+      url_type: Number(q.form.urlType) === 1 ? 1 : 2,
+      expired_type: Number(q.form.expiredType) || 1,
+      category: (q.form.category || "").trim(),
+      keywords: (q.form.keywords || "").trim(),
+    });
+    q.shareResult = result;
+    const created = Array.isArray(result.created) ? result.created.length : 0;
+    const failed = Array.isArray(result.failed) ? result.failed.length : 0;
+    if (created) toast(`已加入资源库 ${created} 条`, "success");
+    if (failed) toast(`有 ${failed} 项分享失败`, created ? "info" : "error");
+    if (!created && !failed) toast("没有生成任何分享链接", "info");
+  } catch (error) {
+    q.shareResult = { created: [], failed: [], error: errorText(error) };
+    toast(errorText(error), "error");
+  } finally {
+    q.sharing = false;
+    const slot = document.getElementById("quark-share-result");
+    if (slot) views.render(slot, views.quarkShareResult(q.shareResult));
+    const shareButton = document.querySelector('[data-action="quark-share"]');
+    if (shareButton) {
+      shareButton.textContent = "生成分享链接并入库";
+      shareButton.disabled = !q.selected.size || !(q.status && q.status.logged_in);
+    }
+  }
+}
+
+function stopQuarkLoginPolling() {
+  const q = state.quark;
+  q.loginPolling = false;
+  if (q.loginTimer) { window.clearTimeout(q.loginTimer); q.loginTimer = null; }
+}
+
+async function finishQuarkLogin() {
+  const q = state.quark;
+  const ok = await loadQuarkStatus();
+  if (ok && q.status && q.status.logged_in) {
+    q.filesLoaded = false;
+    q.error = null;
+    await goToQuarkDir("0", [{ ...QUARK_ROOT }]);
+  } else {
+    renderQuark();
+  }
+}
+
+async function startQuarkLogin() {
+  const q = state.quark;
+  if (!q.status || !q.status.installed) { toast("请先安装夸克网盘 CLI", "error"); return; }
+  if (q.status.login && q.status.login.state === "running") { startQuarkLoginPolling(); return; }
+  q.status = { ...q.status, login: { ...(q.status.login || {}), state: "running", message: "正在打开浏览器授权页…" } };
+  renderQuark();
+  try {
+    const result = await api.quarkLogin();
+    q.status.login = { ...(q.status.login || {}), state: result.state || "running", message: result.message || "" };
+    if (result.state === "done") {
+      stopQuarkLoginPolling();
+      toast("授权成功", "success");
+      await finishQuarkLogin();
+      return;
+    }
+    toast(result.message || "已打开浏览器，请完成授权", "info");
+    renderQuark();
+    startQuarkLoginPolling();
+  } catch (error) {
+    q.status.login = { ...(q.status.login || {}), state: "failed", message: errorText(error) };
+    toast(errorText(error), "error");
+    renderQuark();
+  }
+}
+
+function startQuarkLoginPolling() {
+  const q = state.quark;
+  if (state.route !== "quark" || q.loginPolling) return;
+  q.loginPolling = true;
+  const tick = async () => {
+    q.loginTimer = null;
+    if (!q.loginPolling) return;
+    if (state.route !== "quark") { stopQuarkLoginPolling(); return; }
+    let status;
+    try {
+      status = await api.quarkStatus();
+    } catch (error) {
+      stopQuarkLoginPolling();
+      q.status = { ...(q.status || {}), login: { ...((q.status && q.status.login) || {}), state: "failed", message: errorText(error) } };
+      toast(errorText(error), "error");
+      renderQuark();
+      return;
+    }
+    if (state.route !== "quark") { stopQuarkLoginPolling(); return; }
+    q.status = status;
+    patchQuarkAccount();
+    const login = status.login || {};
+    if (status.logged_in || login.state === "done") {
+      stopQuarkLoginPolling();
+      toast("授权成功", "success");
+      await finishQuarkLogin();
+      return;
+    }
+    if (login.state === "failed") {
+      stopQuarkLoginPolling();
+      toast(login.message || "授权失败", "error");
+      renderQuark();
+      return;
+    }
+    if (login.state !== "running") { stopQuarkLoginPolling(); renderQuark(); return; }
+    q.loginTimer = window.setTimeout(tick, 2000);
+  };
+  q.loginTimer = window.setTimeout(tick, 2000);
+}
+
 /* 弹窗 */
 function closeModal() {
   modalRoot.innerHTML = "";
@@ -508,9 +800,13 @@ async function loadSettings({ silent = false, notify = false } = {}) {
 }
 /* 路由 */
 async function renderRoute() {
-  const route = currentRoute(); state.route = route; markNav(route);
+  const route = currentRoute();
+  if (state.route === "quark" && route !== "quark") stopQuarkLoginPolling();
+  state.route = route;
+  document.body.dataset.route = route;
+  markNav(route);
   if (route === "overview") return loadOverview();
-  const enter = { drafts: enterDrafts, runs: () => loadRuns(), resources: enterResources, settings: () => loadSettings() }[route];
+  const enter = { drafts: enterDrafts, runs: () => loadRuns(), resources: enterResources, quark: enterQuark, settings: () => loadSettings() }[route];
   return enter && enter();
 }
 async function reloadStats() {
@@ -526,7 +822,7 @@ async function setAnchor(value) {
   if (!DATE_RE.test(value)) return;
   state.anchor = value; await reloadStats();
 }
-const ROUTE_LOADERS = { overview: loadOverview, drafts: loadDrafts, runs: loadRuns, resources: loadResources, settings: loadSettings };
+const ROUTE_LOADERS = { overview: loadOverview, drafts: loadDrafts, runs: loadRuns, resources: loadResources, quark: refreshQuark, settings: loadSettings };
 function reloadRoute(options = {}) {
   const loader = ROUTE_LOADERS[state.route];
   return loader ? loader(options) : Promise.resolve();
@@ -589,6 +885,12 @@ function onViewClick(event) {
     case "delete-resource": requestDeleteResource(id); break;
     case "import-resources": openImportModal(); break;
     case "copy-field": copyFromAction(target); break;
+    case "quark-login": startQuarkLogin(); break;
+    case "quark-retry": enterQuark(); break;
+    case "quark-open": openQuarkFolder(target.dataset.fid); break;
+    case "quark-crumb": openQuarkCrumb(target.dataset.fid); break;
+    case "quark-up": quarkGoUp(); break;
+    case "quark-share": shareQuarkSelected(); break;
     case "save-settings": saveSettings(); break;
     case "sync-json": syncJsonFromForm(); break;
     case "reset-settings": loadSettings({ silent: true }); toast("已还原为已保存配置", "info"); break;
@@ -597,6 +899,10 @@ function onViewClick(event) {
 }
 function onViewChange(event) {
   const target = event.target;
+  if (target.dataset.action === "quark-select") { toggleQuarkSelect(target); return; }
+  if (target.id === "quark-select-all") { toggleQuarkSelectAll(target.checked); return; }
+  if (target.name === "quark-url-type") { state.quark.form.urlType = Number(target.value) === 1 ? 1 : 2; return; }
+  if (target.id === "quark-expired") { state.quark.form.expiredType = Number(target.value) || 1; return; }
   if (target.dataset.filter === "drafts-platform" || target.dataset.filter === "drafts-status") {
     state.draftFilters[target.dataset.filter === "drafts-platform" ? "platform" : "status"] = target.value;
     state.draftPage = 1;
@@ -608,6 +914,8 @@ function onViewChange(event) {
 }
 function onViewInput(event) {
   const target = event.target;
+  if (target.id === "quark-category") { state.quark.form.category = target.value; return; }
+  if (target.id === "quark-keywords") { state.quark.form.keywords = target.value; return; }
   if (target.id === "drafts-q") {
     window.clearTimeout(state.draftQTimer);
     const value = target.value.trim();

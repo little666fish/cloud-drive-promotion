@@ -31,6 +31,18 @@ def quark_files(request: Request, fid: str = Query("0")) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+class LoginTokenIn(BaseModel):
+    token: str = Field(min_length=4, max_length=2000)
+
+
+@router.post("/login-token")
+def quark_login_token(body: LoginTokenIn, request: Request) -> dict:
+    try:
+        return quarkdrive.login_with_token(request.app.state.settings, body.token)
+    except quarkdrive.QuarkError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 class ShareItem(BaseModel):
     fid: str = Field(min_length=1, max_length=120)
     name: str = Field(default="", max_length=200)

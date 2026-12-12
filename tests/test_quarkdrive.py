@@ -47,6 +47,23 @@ class ParseTest(unittest.TestCase):
         self.assertFalse(plain["is_dir"])
         self.assertEqual(plain["size"], 1024)
 
+    def test_normalize_real_quark_shape(self) -> None:
+        # 官方 CLI 真实输出：filename / file_type "0" / includeItems / 毫秒时间戳
+        row = quarkdrive._normalize_file(
+            {
+                "fid": "~1abc|xyz",
+                "filename": "文档工具",
+                "file_type": "0",
+                "size": "0",
+                "updated_at": 1704067200000,
+                "includeItems": 4,
+            }
+        )
+        self.assertTrue(row["is_dir"])
+        self.assertEqual(row["name"], "文档工具")
+        self.assertEqual(row["child_count"], 4)
+        self.assertRegex(row["updated_at"], r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+
     def test_read_jsonl_ignores_broken_lines(self) -> None:
         import tempfile
 
@@ -63,6 +80,18 @@ class ParseTest(unittest.TestCase):
 
 
 class KeywordTest(unittest.TestCase):
+    def test_normalize_user_nested_shape(self) -> None:
+        data = quarkdrive._normalize_user(
+            {
+                "vipInfo": {"vipType": "NORMAL", "used": 2147483648, "capacity": 10737418240},
+                "userInfo": {"nickname": "示例用户"},
+            }
+        )
+        self.assertEqual(data["nickname"], "示例用户")
+        self.assertEqual(data["member"], "普通用户")
+        self.assertEqual(data["total"], "10.0 GB")
+        self.assertTrue(data["used"].endswith("GB"))
+
     def test_keywords_from_name(self) -> None:
         value = quarkdrive.keywords_from_name("2026 考研英语资料（真题+单词）")
         parts = value.split(",")
