@@ -54,7 +54,7 @@ function rate(value) {
   return Number.isInteger(parsed) ? `${parsed}%` : `${parsed.toFixed(1)}%`;
 }
 const platformLabel = (key) => PLATFORMS[key] || key || "—";
-const channelLabel = (key) => CHANNELS[key] || key || "—";
+const channelLabel = (key) => CHANNELS[key] || PLATFORMS[key] || key || "—";
 const triggerLabel = (key) => TRIGGERS[key] || key || "—";
 function statusChip(status, labels) {
   const cls = ["success", "failed", "manual", "running", "partial", "generated"].includes(status) ? status : "neutral";
@@ -290,6 +290,9 @@ export function draftDrawer(draft, republish = null) {
         <div class="resource-row"><span class="muted">提取码</span><code class="code-tag">${resource.share_code || "无"}</code>${resource.share_code ? html`<button type="button" class="btn tiny" data-action="copy-field" data-field="share_code">复制提取码</button>` : ""}</div>
       </div>` : html`<p class="muted" style="margin:0;font-size:12.5px">该草稿没有关联资源。</p>`}
     </div>
+    ${resource && SOCIAL.includes(draft.platform) ? html`<div class="detail-block"><h3>平台发布</h3>
+      <button type="button" class="btn primary" data-action="social-draft">发布到${platformLabel(draft.platform)}</button>
+    </div>` : ""}
     <div class="detail-block"><h3>发布记录</h3>${publishesTable(draft.publishes)}</div>
     <div class="detail-block"><h3>重新投放</h3>
       <div class="republish-bar"><button type="button" class="btn ghost tiny" data-action="republish">按启用渠道重新投放</button><span class="muted" style="font-size:11.5px">会再次写入发布记录，不会重复生成正文。</span></div>
@@ -356,12 +359,51 @@ export function resourcesTable(items) {
       <td>${safeHref(item.share_url) ? html`<a href="${safeHref(item.share_url)}" target="_blank" rel="noopener noreferrer" title="${item.share_url}">${shortUrl(item.share_url)}</a>` : html`<span class="muted">无效链接</span>`}<button type="button" class="btn tiny" data-action="copy-field" data-copy="${item.share_url || ""}" data-label="链接">复制</button></td>
       <td><code class="code-tag">${item.share_code || "无"}</code>${item.share_code ? html` <button type="button" class="btn tiny" data-action="copy-field" data-copy="${item.share_code}" data-label="提取码">复制</button>` : ""}</td>
       <td><label class="switch" title="${item.active ? "点击停用" : "点击启用"}"><input type="checkbox" data-action="toggle-resource" data-id="${item.id}" ${raw(item.active ? "checked" : "")}><span class="switch-track"></span></label></td>
-      <td class="cell-actions"><button type="button" class="btn tiny" data-action="edit-resource" data-id="${item.id}">编辑</button><button type="button" class="btn tiny danger" data-action="delete-resource" data-id="${item.id}">删除</button></td>
+      <td class="cell-actions"><button type="button" class="btn tiny primary" data-action="social-resource" data-id="${item.id}">平台发布</button>
+        <button type="button" class="btn tiny" data-action="edit-resource" data-id="${item.id}">编辑</button><button type="button" class="btn tiny danger" data-action="delete-resource" data-id="${item.id}">删除</button></td>
     </tr>`);
   return html`<div class="table-wrap"><table class="data-table table-wide"><thead><tr><th>标题</th><th>分类</th><th>关键词</th><th>分享链接</th><th>提取码</th><th>启用</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 /* 弹窗 */
+const SOCIAL = ["tieba", "xiaohongshu", "zhihu"];
+const SOCIAL_STATUS = { prepared: "已预填", saved: "已存草稿", published: "已发布", review: "审核中", unknown: "待核实", failed: "未完成" };
+export function socialHistory(items) {
+  if (!items.length) return "还没有平台操作记录";
+  return items.map(item => html`<div class="social-row">
+    <time>${fmtDateTime(item.created_at, {seconds:true})}</time>
+    <span>${platformLabel(item.platform)}${item.forum ? " · " + item.forum : ""}</span>
+    <strong data-status="${item.status}">${SOCIAL_STATUS[item.status] || item.status}</strong>
+    <small>${item.message}</small>
+  </div>`);
+}
+export function socialModal(resource, draft) {
+  const text = draft ? [draft.body, draft.hashtags].filter(Boolean).join("\n\n")
+    : [resource.title, resource.share_url, resource.share_code ? "提取码：" + resource.share_code : ""].filter(Boolean).join("\n\n");
+  return html`<div class="modal-backdrop"><div class="modal wide" id="social-modal" role="dialog" aria-modal="true" aria-labelledby="social-header">
+    <div class="modal-header"><h2 id="social-header">平台发布</h2><button type="button" class="icon-btn" data-action="close-modal" aria-label="关闭">×</button></div>
+    <div class="modal-body">
+      <div class="field-grid">
+        <label class="field"><span class="field-label">发布平台</span>
+          <select class="input" name="platform">${(draft ? [draft.platform] : SOCIAL).map(p => html`<option value="${p}">${platformLabel(p)}</option>`)}</select>
+        </label>
+        <div class="field"><span class="field-label">首次使用或切换账号</span><button class="btn" name="login" type="button">打开专用浏览器登录</button></div>
+        <label class="field wide" id="social-forum"><span class="field-label">目标贴吧</span><input class="input" name="forum" maxlength="50" placeholder="输入吧名，如 测试"></label>
+        <label class="field wide"><span class="field-label">标题 <span id="social-count"></span></span><input class="input" name="title" maxlength="100" value="${draft?.title || resource.title}"></label>
+        <label class="field wide"><span class="field-label">正文</span><textarea class="input textarea" name="body" maxlength="20000" rows="6">${text}</textarea></label>
+      </div>
+      <p class="muted" id="social-note"></p>
+      <div role="status" id="social-status">预填会把内容送到平台编辑器，平台可能自动存草稿。请先核对链接和提取码。</div>
+      <details class="social-history"><summary>此资源最近的发布记录</summary><div id="social-log"></div></details>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn primary" name="prepare">预填并核对</button>
+      <button type="button" class="btn" name="save" hidden>保存草稿</button>
+      <button type="button" class="btn primary" name="publish" hidden>确认公开发布</button>
+    </div>
+  </div></div>`;
+}
+
 export function resourceModal(resource) {
   const r = resource || {};
   const editing = Boolean(r.id);

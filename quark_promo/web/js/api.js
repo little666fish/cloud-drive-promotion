@@ -21,10 +21,11 @@ function query(params = {}) {
 async function request(path, options = {}) {
   const init = { method: options.method || "GET", cache: "no-store", headers: {} };
   if (options.body !== undefined) {
-    init.headers = JSON_HEADERS;
+    init.headers = { ...JSON_HEADERS };
     init.body = JSON.stringify(options.body);
   }
 
+  if (path.startsWith("/api/social/")) init.headers["X-Promo-Action"] = "social";
   let response;
   try {
     response = await fetch(path, init);
@@ -142,6 +143,13 @@ export function saveSettings(payload) {
 export function channels() {
   return request("/api/channels");
 }
+
+export const socialHistory = id => request(`/api/social/history/${id}`);
+export const socialLogin = platform => request(`/api/social/login/${platform}`, { method: "POST" });
+export const socialPrepare = body => request("/api/social/prepare", { method: "POST", body });
+export const socialFinish = (token, action) => request("/api/social/finish", {
+  method: "POST", body: { token, action, confirm_public: action === "publish" },
+});
 
 export function quarkStatus() {
   return request("/api/quark/status");

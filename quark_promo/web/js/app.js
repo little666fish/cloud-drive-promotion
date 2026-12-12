@@ -628,6 +628,82 @@ function openModal(markup, bind, focusSelector) {
   if (bind) bind();
   focusFirst(focusSelector);
 }
+function openSocial(resource, draft = null) {
+  if (!resource) return;
+  openModal(views.socialModal(resource, draft), null, '#social-modal [name="platform"]');
+  const root = document.getElementById("social-modal");
+  const field = name => root.querySelector(`[name="${name}"]`);
+  const platform = field("platform");
+  const status = root.querySelector("#social-status");
+  let token = "";
+  function show(message, kind = "") {
+    status.dataset.status = kind;
+    status.textContent = message;
+  }
+  async function history() {
+    const box = root.querySelector("#social-log");
+    try {
+      const result = await api.socialHistory(resource.id);
+      views.render(box, views.socialHistory(result.items));
+    } catch (e) { box.textContent = errorText(e); }
+  }
+  function refresh() {
+    const p = platform.value;
+    const limit = { tieba: 31, xiaohongshu: 20, zhihu: 100 }[p];
+    const size = Array.from(field("title").value.trim()).length;
+    root.querySelector("#social-count").textContent = `（${size}/${limit}）`;
+    root.querySelector("#social-forum").hidden = p !== "tieba";
+    root.querySelector("#social-note").textContent = {
+      tieba: "贴吧发送文字帖，标题 5–31 字。请在编辑页检查分区和内容声明。",
+      xiaohongshu: "程序会用标题、正文和其中的分享信息生成并上传一张 3:4 卡片。提交前请核对图片。",
+      zhihu: "知乎使用文章编辑器自动保存。请在专用窗口检查署名、话题和必要声明。",
+    }[p];
+    field("prepare").hidden = Boolean(token);
+    field("publish").hidden = !token;
+    field("save").hidden = !token || p === "tieba";
+    field("save").textContent = p === "zhihu" ? "检查自动保存" : "保存草稿";
+    field("prepare").disabled = !size || size > limit || !field("body").value.trim() ||
+      (p === "tieba" && (size < 5 || !field("forum").value.trim()));
+  }
+  root.addEventListener("input", () => {
+    if (token) show("内容已改变，需重新预填。");
+    token = "";
+    refresh();
+  });
+  async function perform(action) {
+    const p = platform.value;
+    const forum = p === "tieba" ? field("forum").value.trim() : "";
+    const target = platform.selectedOptions[0].textContent + (forum ? " · " + forum + "吧" : "");
+    if (action === "publish" && !window.confirm(`确认用专用窗口中的账号公开发布到${target}？\n\n${field("title").value}\n\n请核对正文、链接、提取码和图片。提交后可能立即公开。`)) return;
+    const controls = root.querySelectorAll("input,textarea,select,button[name]");
+    controls.forEach(el => { el.disabled = true; });
+    show("正在操作平台编辑器，请稍候…");
+    try {
+      let result;
+      if (action === "login") result = await api.socialLogin(p);
+      else if (action === "prepare") result = await api.socialPrepare({
+        platform: p, forum, resource_id: resource.id, draft_id: draft?.id || null,
+        title: field("title").value.trim(), body: field("body").value.trim(),
+      });
+      else result = await api.socialFinish(token, action);
+      token = result.token || "";
+      show(result.message, result.status);
+      if (!root.isConnected) toast(result.message, result.status === "failed" ? "error" : "info");
+      if (draft && result.status === "published" && state.drawerId === draft.id) await loadDrawer(draft.id);
+    } catch (e) {
+      token = "";
+      show(errorText(e) + (action === "publish" ? " 请先在平台核对，勿重复提交。" : ""), "failed");
+    } finally {
+      controls.forEach(el => { el.disabled = false; });
+      refresh();
+      history();
+    }
+  }
+  for (const action of ["login", "prepare", "save", "publish"]) field(action).onclick = () => perform(action);
+  refresh();
+  history();
+}
+
 function openResourceModal(resource) {
   openModal(views.resourceModal(resource), () => {
     const form = document.getElementById("resource-form");
@@ -1130,6 +1206,7 @@ function onViewClick(event) {
     case "retry-run": state.runDetails[id] = { open: true }; expandRun(id); break;
     case "jump-run": jumpToRun(id); break;
     case "new-resource": openResourceModal(null); break;
+    case "social-resource": openSocial(state.resources.find(item => Number(item.id) === id)); break;
     case "edit-resource": {
       const resource = state.resources.find((item) => Number(item.id) === id);
       if (resource) openResourceModal(resource);
@@ -1219,6 +1296,7 @@ function onDrawerClick(event) {
   if (target.dataset.action === "close-drawer") closeDrawer();
   else if (target.dataset.action === "copy-field") copyFromAction(target);
   else if (target.dataset.action === "republish") republishDraft();
+  else if (target.dataset.action === "social-draft") openSocial(state.drawerDraft.resource, state.drawerDraft);
   else if (target.dataset.action === "retry") loadDrawer(state.drawerId);
 }
 function onModalClick(event) {

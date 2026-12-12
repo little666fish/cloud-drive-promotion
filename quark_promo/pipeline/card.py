@@ -91,8 +91,9 @@ def _draw(
     draw.rounded_rectangle((MARGIN, 56, MARGIN + tag_width, 112), radius=28,
                            fill=ACCENT_DEEP, outline=ACCENT, width=2)
     draw.text((MARGIN + 28, 84), tag_text, font=tag_font, fill=ACCENT, anchor="lm")
-    draw.text((WIDTH - MARGIN, 84), "夸克网盘", font=_font(False, 26),
-              fill=MUTED, anchor="rm")
+    if share_url:
+        draw.text((WIDTH - MARGIN, 84), "夸克网盘", font=_font(False, 26),
+                  fill=MUTED, anchor="rm")
 
     # 标题
     y = 152
@@ -137,7 +138,7 @@ def _draw(
         + code_h
     )
     box_bottom = HEIGHT - 176
-    box_top = box_bottom - box_height
+    box_top = box_bottom - box_height if share_url else HEIGHT - MARGIN
 
     # 要点：在标题区与分享区之间均匀铺开，避免底部留一大块空白
     bullet_font = _font(False, 34)
@@ -158,6 +159,9 @@ def _draw(
             draw.text((MARGIN + 44, y + offset * 46), line,
                       font=bullet_font, fill=(214, 224, 240))
         y += 46 * len(block) + gap
+
+    if not share_url:
+        return image
 
     # 分享区
     draw.rounded_rectangle(

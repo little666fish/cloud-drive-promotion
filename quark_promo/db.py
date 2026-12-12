@@ -97,6 +97,17 @@ CREATE TABLE IF NOT EXISTS events (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS social_posts (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    resource_id INTEGER NOT NULL,
+    draft_id    INTEGER,
+    platform    TEXT NOT NULL,
+    forum       TEXT NOT NULL,
+    status      TEXT NOT NULL,
+    message     TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_drafts_created ON drafts (created_at);
 CREATE INDEX IF NOT EXISTS idx_drafts_platform ON drafts (platform, created_at);
 CREATE INDEX IF NOT EXISTS idx_publishes_created ON publishes (created_at);
