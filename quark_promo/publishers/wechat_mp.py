@@ -103,6 +103,25 @@ class WeChatMPPublisher(BasePublisher):
             message="已写入公众号草稿箱，请到后台确认发布",
         )
 
+    def read_draft(self, settings: Settings, media_id: str) -> dict[str, Any]:
+        """按创建回执读取单篇草稿，读取失败时调用方不应重发。"""
+        cfg = settings.channel(self.name)
+        try:
+            with httpx.Client(timeout=_TIMEOUT) as client:
+                token = self._access_token(client, as_text(cfg.get("appid")), as_text(cfg.get("secret")))
+                data = _json(client.post(
+                    f"{_API}/draft/get",
+                    params={"access_token": token},
+                    json={"media_id": media_id},
+                ))
+        except httpx.HTTPError as exc:
+            raise WeChatError(0, f"读取草稿失败：{type(exc).__name__}") from exc
+        _check(data)
+        articles = data.get("news_item")
+        if not isinstance(articles, list) or len(articles) != 1 or not isinstance(articles[0], dict):
+            raise WeChatError(0, "未读到单篇图文草稿")
+        return articles[0]
+
     # ------------------------------------------------------------ token
 
     def _access_token(self, client: httpx.Client, appid: str, secret: str) -> str:

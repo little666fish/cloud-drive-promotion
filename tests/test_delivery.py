@@ -11,6 +11,7 @@ from quark_promo.config import Settings
 from quark_promo.models import PublishResult
 from quark_promo.publishers.webhook import WebhookPublisher
 from quark_promo.publishers.wechat_mp import WeChatMPPublisher
+from scripts.check_delivery import check_wechat
 
 
 class DeliveryTest(unittest.TestCase):
@@ -82,6 +83,31 @@ class DeliveryTest(unittest.TestCase):
             self.assertEqual(results[0]["status"], "failed")
             webhook.assert_not_called()
             self.assertEqual(runner.republish(1, [], Settings({}))[0]["status"], "failed")
+
+    def test_check_wechat_reads_created_draft_without_resending(self):
+        settings = Settings({"channels": {"wechat_mp": {"appid": "app", "secret": "key"}}})
+        resource = {"share_url": "https://pan.quark.cn/s/demo", "share_code": "1234"}
+        draft = {"title": "测试", "body": "https://pan.quark.cn/s/demo\n提取码：1234"}
+        article = {"title": draft["title"], "content": draft["body"]}
+        for data in ({"news_item": [article]}, {"news_item": []}, {"errcode": 40001},
+                     {"news_item": [dict(article, content=resource["share_url"])]}):
+            with self.subTest(data=data), patch.object(httpx, "Client") as factory, \
+                 patch.object(WeChatMPPublisher, "_upload_card", return_value="cover"), \
+                 patch("builtins.print"):
+                client = factory.return_value.__enter__.return_value
+                client.get.return_value = httpx.Response(200, json={"access_token": "token"})
+                client.post.side_effect = [httpx.Response(200, json={"media_id": "new-draft"}),
+                                           httpx.Response(200, json=data)]
+                if data.get("news_item") == [article]:
+                    check_wechat(resource, draft, settings)
+                else:
+                    with self.assertRaises(SystemExit):
+                        check_wechat(resource, draft, settings)
+                create, read = client.post.call_args_list
+                self.assertTrue(create.args[0].endswith("/draft/add"))
+                self.assertTrue(read.args[0].endswith("/draft/get"))
+                self.assertEqual(read.kwargs["json"], {"media_id": "new-draft"})
+                client.get.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -105,6 +105,22 @@ python scripts/install_quark_cli.py
 
 ## 自检
 
+### 单条资源投放测试
+
+将下面的 `1` 换成资源库中已启用的夸克资源 ID。默认模式只在本机接收一次 Webhook，核对正文、链接和提取码，同时在临时目录检查资源站和导出包。它不调用大模型，不新增分享，也不写入正式投放统计。
+
+```powershell
+python scripts/check_delivery.py --resource-id 1
+```
+
+要验证公众号，在「设置 → 投放渠道 → 公众号官方接口」保存 AppID 和 AppSecret，按微信要求配置 API IP 白名单。可以保持自动投放开关关闭。以下命令会单独上传一张含分享信息的永久封面，创建一篇标注「推送测试」的真实草稿，并按微信返回的编号读回核对。它不会发布或群发。每次执行都会尝试新建草稿，遇到超时或回读失败请先核对微信草稿箱，避免重复创建。
+
+```powershell
+python scripts/check_delivery.py --resource-id 1 --wechat-draft
+```
+
+### 全量测试
+
 ```powershell
 # 单元测试（数据层、统计口径、匹配、整轮流水线）
 python -m unittest discover -s tests
