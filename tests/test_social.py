@@ -99,7 +99,8 @@ PAGES = {
         <div id="tb-editor-content" contenteditable="true"></div>""",
     "xiaohongshu": """<div>上传图文</div><button>上传图片</button>
         <input type="file" accept="image/png"><input placeholder="填写标题">
-        <div class="tiptap" contenteditable="true"></div>
+        <div class="tiptap" contenteditable="true"
+             onkeydown="if(event.key==='Enter' && event.shiftKey) event.preventDefault()"></div>
         <button onclick="receipt.textContent='已保存到草稿箱'">暂存离开</button>""",
     "zhihu": """<textarea placeholder="请输入标题"></textarea>
         <div class="public-DraftEditor-content" contenteditable="true"></div><span>已自动保存</span>""",
@@ -115,8 +116,9 @@ class SocialEditorTest(unittest.TestCase):
         cls.addClassCleanup(cls.browser.close)
 
     def editor(self, platform):
-        page = self.browser.new_page()
-        self.addCleanup(page.close)
+        context = self.browser.new_context()
+        self.addCleanup(context.close)
+        page = context.new_page()
         html = ('<meta charset="utf-8">' + PAGES[platform] +
                 """<button onclick="receipt.textContent='发布成功'">发布</button><span id="receipt"></span>""")
         page.route("**/*", lambda route: route.fulfill(content_type="text/html", body=html))
@@ -145,6 +147,36 @@ class SocialEditorTest(unittest.TestCase):
             social.submit(page, post, "publish")
         self.assertEqual(page.locator("#receipt").inner_text(), "")
 
+    def test_zhihu_reopens_numbered_draft_and_compares_body(self):
+        page, post = self.editor("zhihu")
+        page.evaluate("history.replaceState(null, '', '/p/12345/edit')")
+        html = ('<meta charset="utf-8"><textarea placeholder="标题">' + post["title"] +
+                '</textarea><div contenteditable="true" class="public-DraftEditor-content">' +
+                post["body"].replace("\n", "<br>") + '</div>')
+        page.context.route("**/*", lambda r: r.fulfill(content_type="text/html", body=html))
+        self.assertEqual(social.submit(page, post, "save")[0], "saved")
+        html = html.replace("ABC", "XYZ")
+        self.assertEqual(social.submit(page, post, "save")[0], "unknown")
+        self.assertEqual(page.context.pages, [page])
+
+    def test_xhs_local_draft_must_be_unique_recent_and_have_cover(self):
+        page, post = self.editor("xiaohongshu")
+        page.get_by_text("暂存离开").evaluate("e=>e.remove()")
+        started = time.time() - 30
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        item = f"""<div class="draft-item"><span class="draft-title-text">{post["title"]}</span>
+            <span class="draft-time">保存于{stamp}</span>
+            <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="></div>"""
+        page.context.route("**/*", lambda r: r.fulfill(content_type="text/html", body=html))
+        for entries, status in [(item, "saved"), (item * 2, "unknown"),
+                                (item.replace(stamp, "2020-01-01 00:00:00"), "unknown"),
+                                (item.replace("R0lGODlh", "AAAAAAAA"), "unknown")]:
+            html = ('<meta charset="utf-8"><span class="draft-title">草稿箱</span>'
+                    '<span>图文笔记(1)</span>' + entries)
+            self.assertEqual(social.submit(page, post, "save", started=started)[0], status)
+            self.assertEqual(page.context.pages, [page])
+        self.assertEqual(page.locator("#receipt").inner_text(), "")
+
     def test_different_forum_and_stale_success_do_not_submit(self):
         page, post = self.editor("tieba")
         with self.assertRaises(social.EditorError):
@@ -164,6 +196,14 @@ class SocialEditorTest(unittest.TestCase):
                 with self.assertRaises(social.EditorError):
                     social.prepare(page, payload("tieba"), None)
                 self.assertEqual(page.locator("#tb-editor-title").inner_text(), text)
+
+    def test_tieba_login_guide_blocks_editor(self):
+        page, post = self.editor("tieba")
+        page.locator("body").evaluate("""el=>el.insertAdjacentHTML(
+            'afterbegin','<span class="login-guide-highlight">登录</span>')""")
+        with self.assertRaisesRegex(social.EditorError, "重新登录"):
+            social.submit(page, post, "publish")
+        self.assertEqual(page.locator("#receipt").inner_text(), "")
 
     def test_dashboard_to_editor_and_back(self):
         """从实际面板点到后端和另一个浏览器，两个浏览器均不能访问真实平台。"""

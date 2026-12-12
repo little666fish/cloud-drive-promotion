@@ -654,8 +654,8 @@ function openSocial(resource, draft = null) {
     root.querySelector("#social-count").textContent = `（${size}/${limit}）`;
     root.querySelector("#social-forum").hidden = p !== "tieba";
     root.querySelector("#social-note").textContent = {
-      tieba: "贴吧发送文字帖，标题 5–31 字。请在编辑页检查分区和内容声明。",
-      xiaohongshu: "程序会用标题、正文和其中的分享信息生成并上传一张 3:4 卡片。提交前请核对图片。",
+      tieba: "贴吧发送文字帖，标题 5–31 字。登录百度后请保持专用窗口打开，并检查分区和内容声明。",
+      xiaohongshu: "程序会上传一张 3:4 卡片。请核对图片。草稿保存在专用浏览器本机，清除浏览器数据会删除草稿。",
       zhihu: "知乎使用文章编辑器自动保存。请在专用窗口检查署名、话题和必要声明。",
     }[p];
     field("prepare").hidden = Boolean(token);

@@ -159,6 +159,7 @@ class SocialSession:
                                    lines=lines[:4], share_url=url if include_share else "",
                                    share_code=code if include_share else ""):
                     raise social.EditorError("生成小红书封面失败")
+            started = time.time()
             social.prepare(page, post.model_dump(), card)
         except social.EditorError as exc:
             return _record(post, "failed", str(exc))
@@ -167,7 +168,7 @@ class SocialSession:
         finally:
             if card:
                 card.unlink(missing_ok=True)
-        self.pending[token] = (time.monotonic() + 900, page, post, resource)
+        self.pending[token] = (time.monotonic() + 900, page, post, resource, started)
         return {**_record(post, "prepared", "标题与正文已核对，请检查专用窗口，尚未发布"), "token": token}
 
     def finish(self, body: Finish):
@@ -176,12 +177,12 @@ class SocialSession:
         item = self.pending.pop(body.token, None)
         if not item or time.monotonic() >= item[0]:
             raise HTTPException(409, "预填已过期或已提交，请先核对平台记录")
-        _, page, post, resource = item
+        _, page, post, resource, started = item
         if _resource(post) != resource:
             raise HTTPException(409, "资源已变更，请重新核对内容")
         from ..publishers import social
         try:
-            status, message = social.submit(page, post.model_dump(), body.action)
+            status, message = social.submit(page, post.model_dump(), body.action, started=started)
         except social.EditorError as exc:
             status, message = "failed", str(exc)
         except social.Error:
