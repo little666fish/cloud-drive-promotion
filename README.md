@@ -1,5 +1,7 @@
 # 夸克网盘 AI 自动推广中枢
 
+[![CI/CD](https://github.com/little666fish/cloud-drive-promotion/actions/workflows/ci-cd.yml/badge.svg?branch=master)](https://github.com/little666fish/cloud-drive-promotion/actions/workflows/ci-cd.yml)
+
 本机运行的推广流水线加数据面板。启动后每天在固定时段自动完成：采集公开素材 → 匹配你的夸克分享链接 → AI 写多平台文案 → 生成防屏蔽卡片图 → 投放并落库。面板按日、月、年统计每一次生成和投放。
 
 ![监控面板总览](docs/screenshots/01-overview.png)
@@ -8,8 +10,9 @@
 
 ## 三分钟启动
 
+在 Windows 上安装 Python 3.13 和 Microsoft Edge，解压下载包并在含 `main.py` 的目录打开 PowerShell。
+
 ```powershell
-cd E:\网盘推广
 python -m pip install -r requirements.txt
 ```
 
@@ -20,6 +23,21 @@ powershell -ExecutionPolicy Bypass -File scripts\start_bg.ps1
 ```
 
 浏览器打开 <http://127.0.0.1:8899>。停止服务运行 `scripts\stop_bg.ps1`。
+
+## 持续集成与版本交付
+
+推送到 `master`、向它提 PR 或手动运行 [CI/CD](https://github.com/little666fish/cloud-drive-promotion/actions/workflows/ci-cd.yml) 都会在 Windows 和 Ubuntu 上运行测试。浏览器测试使用隔离页面，不需要配置网盘或社交账号。Windows 任务还会解压构建产物，在空数据库下检查健康接口、首页、脚本和样式。
+
+在通过的主分支运行记录中，下载 Artifacts 下的 `cloud-drive-promotion-windows`，解压后可得到程序 ZIP 和校验文件。构建产物保留 14 天。推送形如 `v1.2.3` 的版本标签后，两个系统的测试都通过才会自动创建 [GitHub Release](https://github.com/little666fish/cloud-drive-promotion/releases)，附上同一份 ZIP 和 SHA-256 校验文件。
+
+下载包需要按上面的步骤安装依赖。升级时先停止旧服务，保留本机的 `config.json`、`data/` 和已安装的 `vendor/`。工作流不会连接本机服务或定时发帖。
+
+本地可在安装依赖的 Git 仓库里运行 `python scripts/build_release.py`，从已提交的 `HEAD` 生成 `dist/cloud-drive-promotion.zip` 和校验文件。下载后在同目录执行以下命令校验。
+
+```powershell
+$expected = (Get-Content .\cloud-drive-promotion.zip.sha256).Split(' ')[0]
+(Get-FileHash .\cloud-drive-promotion.zip -Algorithm SHA256).Hash -eq $expected
+```
 
 ## 第一次使用，按顺序做三件事
 
