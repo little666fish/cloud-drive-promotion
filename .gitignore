@@ -19,3 +19,9 @@ data/social-cards/
 .DS_Store
 node_modules/
 .vscode/
+.playwright-mcp/
+dist/
+# 本机登录后的截图可能含账号、目录和运行记录
+docs/screenshots/07-quark.png
+docs/screenshots/08-overview-empty.png
+docs/screenshots/09-import-modal.png
