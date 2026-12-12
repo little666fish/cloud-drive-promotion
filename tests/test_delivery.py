@@ -1,6 +1,7 @@
 """投放回执与单篇重投。外部渠道由 HTTP 响应样本替代。"""
 
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,6 +12,7 @@ from quark_promo.config import Settings
 from quark_promo.models import PublishResult
 from quark_promo.publishers.webhook import WebhookPublisher
 from quark_promo.publishers.wechat_mp import WeChatMPPublisher
+from scripts import check_delivery
 from scripts.check_delivery import check_wechat
 
 
@@ -108,6 +110,65 @@ class DeliveryTest(unittest.TestCase):
                 self.assertTrue(read.args[0].endswith("/draft/get"))
                 self.assertEqual(read.kwargs["json"], {"media_id": "new-draft"})
                 client.get.assert_called_once()
+
+
+class BatchTest(unittest.TestCase):
+    def setUp(self):
+        self.target = datetime.now(timezone.utc) + timedelta(minutes=3)
+        self.settings = Settings({"channels": {"wechat_mp": {"enabled": True, "appid": "test"}}})
+        self.resource = {"id": 1, "active": 1, "title": "示例资源"}
+
+    def test_waits_once_and_continues_without_retry_after_error(self):
+        with patch.object(Settings, "load", return_value=self.settings), \
+             patch.object(check_delivery, "wait_until") as wait, \
+             patch.object(runner.repo, "get_resource", side_effect=lambda rid: dict(self.resource, id=rid)), \
+             patch.object(check_delivery, "build_draft", return_value={}), \
+             patch.object(check_delivery, "check_wechat", side_effect=[SystemExit("回读失败"), None]) as send, \
+             patch("builtins.print"):
+            status = check_delivery.run_batch([1, 3, 1], True, self.target)
+        wait.assert_called_once_with(self.target)
+        self.assertEqual(status, 1)
+        self.assertEqual([call.args[0]["id"] for call in send.call_args_list], [1, 3])
+        self.assertIs(send.call_args_list[0].args[3], send.call_args_list[1].args[3])
+
+    def test_skips_resource_changed_during_wait(self):
+        with patch.object(Settings, "load", return_value=self.settings), \
+             patch.object(check_delivery, "wait_until"), \
+             patch.object(runner.repo, "get_resource", side_effect=[self.resource, dict(self.resource, title="其他")]), \
+             patch.object(check_delivery, "check_wechat") as send, patch("builtins.print"):
+            self.assertEqual(check_delivery.run_batch([1], True, self.target), 1)
+        send.assert_not_called()
+
+    def test_account_change_or_disable_cancels_delivery(self):
+        for channel in ({"enabled": False}, {"enabled": True, "appid": "other"}):
+            updated = Settings({"channels": {"wechat_mp": channel}})
+            with patch.object(Settings, "load", side_effect=[self.settings, updated]), \
+                 patch.object(check_delivery, "wait_until"), \
+                 patch.object(runner.repo, "get_resource", return_value=self.resource), \
+                 patch.object(check_delivery, "check_wechat") as send, patch("builtins.print"):
+                with self.assertRaises(SystemExit):
+                    check_delivery.run_batch([1], True, self.target)
+                send.assert_not_called()
+
+    def test_missed_run_is_not_replayed(self):
+        with self.assertRaises(SystemExit):
+            check_delivery.wait_until(datetime.now(timezone.utc) - timedelta(minutes=2))
+
+    def test_timer_rechecks_clock_and_starts_at_target(self):
+        with patch.object(check_delivery, "datetime") as clock, \
+             patch.object(check_delivery.time, "sleep") as sleep:
+            clock.now.side_effect = [self.target - timedelta(seconds=12),
+                                     self.target - timedelta(seconds=2), self.target]
+            check_delivery.wait_until(self.target)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [10, 2])
+
+    def test_cli_parses_beijing_time_and_two_ids(self):
+        args = ["check_delivery.py", "--resource-id", "1", "3", "--at", "2026-12-12T22:00", "--wechat-draft"]
+        with patch("sys.argv", args), patch.object(check_delivery, "run_batch", return_value=0) as batch:
+            with self.assertRaises(SystemExit) as done:
+                check_delivery.main()
+        self.assertEqual(done.exception.code, 0)
+        batch.assert_called_once_with([1, 3], True, datetime(2026, 12, 12, 14, tzinfo=timezone.utc))
 
 
 if __name__ == "__main__":

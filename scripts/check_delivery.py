@@ -1,4 +1,4 @@
-"""单条夸克资源投放自检。默认仅本机，--wechat-draft 会创建一篇真实草稿。"""
+"""指定夸克资源投放自检。默认仅本机，--wechat-draft 会为每条资源创建一篇真实草稿。"""
 
 from __future__ import annotations
 
@@ -8,11 +8,14 @@ import os
 import sys
 import tempfile
 import threading
+import time
+from datetime import datetime
 from html import unescape
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -100,8 +103,9 @@ def check_local(resource: dict, draft: dict, folder: Path) -> None:
     print("临时资源站、导出正文、元数据和卡片核对通过")
 
 
-def check_wechat(resource: dict, draft: dict, settings: Settings) -> None:
-    publisher = WeChatMPPublisher()
+def check_wechat(resource: dict, draft: dict, settings: Settings,
+                 publisher: WeChatMPPublisher | None = None) -> None:
+    publisher = publisher or WeChatMPPublisher()
     result = publisher.publish(draft=draft, resource=resource, settings=settings)
     if not result.ok:
         raise SystemExit(result.message)
@@ -117,23 +121,75 @@ def check_wechat(resource: dict, draft: dict, settings: Settings) -> None:
     print("微信草稿回读通过，标题、链接及提取码一致")
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--resource-id", required=True, type=int, help="已启用的夸克资源 ID")
-    parser.add_argument("--wechat-draft", action="store_true", help="单独上传永久封面并写入微信草稿箱，不群发")
-    args = parser.parse_args()
-    resource = repo.get_resource(args.resource_id)
-    if not resource or not resource["active"]:
-        raise SystemExit("资源不存在或已停用")
+def wait_until(target: datetime) -> None:
+    """一次性任务以北京时间为准，不修改应用的每日调度。"""
+    while True:
+        remaining = (target - datetime.now(target.tzinfo)).total_seconds()
+        if remaining < -60:
+            raise SystemExit("已错过计划时间超过一分钟，取消本次投递")
+        if remaining <= 0:
+            return
+        time.sleep(min(remaining, 10))
+
+
+def run_batch(ids: list[int], wechat: bool, target: datetime | None) -> int:
+    ids = list(dict.fromkeys(ids))
+    settings = Settings.load() if wechat else None
+    if target:
+        if target <= datetime.now(target.tzinfo):
+            raise SystemExit("请指定未来的北京时间")
+        snapshot = {rid: repo.get_resource(rid) for rid in ids}
+        if wechat and not settings.channel_enabled("wechat_mp"):
+            raise SystemExit("公众号渠道未启用，定时测试取消")
+        print(f"{now_iso()} 等待 {target.isoformat()}，资源 ID {ids}", flush=True)
+        wait_until(target)
+        if wechat:
+            current = Settings.load()
+            if not current.channel_enabled("wechat_mp") or current.channel("wechat_mp").get("appid") != settings.channel("wechat_mp").get("appid"):
+                raise SystemExit("公众号已关闭或账号已变更，定时测试取消")
+            settings = current
+    publisher = WeChatMPPublisher() if wechat else None
     base = ROOT / "logs"
     base.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=base) as tmp:
-        folder = Path(tmp).resolve()
-        draft = build_draft(resource, folder)
-        if args.wechat_draft:
-            check_wechat(resource, draft, Settings.load())
+    failed = 0
+    for rid in ids:
+        print(f"{now_iso()} 开始测试资源 {rid}", flush=True)
+        try:
+            resource = repo.get_resource(rid)
+            if not resource or not resource["active"]:
+                raise SystemExit("资源不存在或已停用")
+            if target and resource != snapshot[rid]:
+                raise SystemExit("预约后资源发生变化，跳过本条")
+            with tempfile.TemporaryDirectory(dir=base) as tmp:
+                folder = Path(tmp).resolve()
+                draft = build_draft(resource, folder)
+                if wechat:
+                    check_wechat(resource, draft, settings, publisher)
+                else:
+                    check_local(resource, draft, folder)
+        except (SystemExit, Exception) as exc:
+            failed += 1
+            detail = str(exc) if isinstance(exc, SystemExit) else type(exc).__name__
+            print(f"{now_iso()} 资源 {rid} 失败，{detail}", flush=True)
         else:
-            check_local(resource, draft, folder)
+            print(f"{now_iso()} 资源 {rid} 核对通过", flush=True)
+    print(f"{now_iso()} 完成 {len(ids)} 条，失败 {failed} 条", flush=True)
+    return int(bool(failed))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--resource-id", required=True, type=int, nargs="+", help="一个或多个已启用的夸克资源 ID")
+    parser.add_argument("--at", help="一次性执行的北京时间，格式 YYYY-MM-DDTHH:MM")
+    parser.add_argument("--wechat-draft", action="store_true", help="单独上传永久封面并写入微信草稿箱，不群发")
+    args = parser.parse_args()
+    target = None
+    if args.at:
+        try:
+            target = datetime.strptime(args.at, "%Y-%m-%dT%H:%M").replace(tzinfo=ZoneInfo("Asia/Shanghai"))
+        except ValueError:
+            parser.error("--at 需要 YYYY-MM-DDTHH:MM 格式的北京时间")
+    raise SystemExit(run_batch(args.resource_id, args.wechat_draft, target))
 
 
 if __name__ == "__main__":

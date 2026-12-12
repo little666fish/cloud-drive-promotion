@@ -105,7 +105,7 @@ python scripts/install_quark_cli.py
 
 ## 自检
 
-### 单条资源投放测试
+### 指定资源投放测试
 
 将下面的 `1` 换成资源库中已启用的夸克资源 ID。默认模式只在本机接收一次 Webhook，核对正文、链接和提取码，同时在临时目录检查资源站和导出包。它不调用大模型，不新增分享，也不写入正式投放统计。
 
@@ -118,6 +118,14 @@ python scripts/check_delivery.py --resource-id 1
 ```powershell
 python scripts/check_delivery.py --resource-id 1 --wechat-draft
 ```
+
+一次性定时测试可以指定多个资源 ID。例如，下面的命令在指定日期晚上 10 点开始，按顺序为资源 1 和 3 各创建一篇测试草稿。请换成未来的北京时间，保持电脑唤醒、进程运行和公众号渠道开启。脚本执行完会退出，不改面板里的每日计划。
+
+```powershell
+python scripts/check_delivery.py --resource-id 1 3 --at 2026-12-12T22:00 --wechat-draft
+```
+
+同一批内重复的 ID 只处理一次。等待期间修改过的资源会被跳过，切换公众号或关闭公众号渠道会取消这次定时投递。错过启动时间超过一分钟不会补发。去掉 `--wechat-draft` 可在本机演练，不会联系微信。
 
 ### 全量测试
 
