@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import unittest
@@ -136,6 +137,36 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(second["published"], 0)  # 资源未变化，不再重复记一次投放
         self.assertIn("素材", second["note"])
         self.assertEqual(repo.list_drafts("day", None, size=50)["total"], 8)
+
+    def test_social_exports_are_manual_even_with_wechat_enabled(self) -> None:
+        """公众号开关不能让其他平台的本地导出计为远程发布。"""
+        platforms = ["tieba", "xiaohongshu", "zhihu"]
+        self.settings.data["content_platforms"] = platforms
+        self.settings.channel("local_site")["enabled"] = False
+        self.settings.channel("wechat_mp")["enabled"] = True
+        with patch.object(runner, "ROOT", export_mod.ROOT), \
+             patch.object(runner.get_publisher("wechat_mp"), "publish") as wechat:
+            run = self._run_once()
+        wechat.assert_not_called()
+        self.assertEqual((run["drafts"], run["published"], run["failed"]), (6, 0, 0))
+        counts = {platform: 0 for platform in platforms}
+        for row in repo.list_drafts("day", None, size=50)["items"]:
+            draft = repo.get_draft(row["id"])
+            receipt, = draft["publishes"]
+            self.assertEqual((receipt["channel"], receipt["status"]), ("export", "manual"))
+            self.assertFalse(receipt["url"])
+            folder = config.ROOT / receipt["target"]
+            self.assertTrue(folder.is_relative_to(export_mod.ROOT))
+            meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+            self.assertEqual(meta["draft"]["platform"], row["platform"])
+            content = (folder / "content.md").read_text(encoding="utf-8")
+            for key in ("share_url", "share_code"):
+                self.assertIn(draft["resource"][key], content)
+                self.assertEqual(meta["resource"][key], draft["resource"][key])
+            self.assertEqual((folder / "card.png").read_bytes(),
+                             (export_mod.ROOT / draft["image_path"]).read_bytes())
+            counts[row["platform"]] += 1
+        self.assertEqual(counts, dict.fromkeys(platforms, 2))
 
     def test_resaving_unchanged_resource_does_not_rebuild_site(self) -> None:
         """面板里原样保存一条资源不该算一次投放。"""
