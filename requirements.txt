@@ -3,5 +3,6 @@ uvicorn>=0.27
 httpx>=0.27
 pydantic>=2.6
 apscheduler>=3.10,<4
+tzdata; sys_platform == "win32"
 pillow>=10.0
 playwright>=1.52,<2

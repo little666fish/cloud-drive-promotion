@@ -9,7 +9,7 @@ import calendar
 from datetime import date, datetime, timedelta
 from typing import Any, Iterable
 
-from .db import now_iso, session
+from .db import now_iso, session, today_str
 from .models import platform_label
 
 Row = dict[str, Any]
@@ -28,12 +28,13 @@ def _row(cursor) -> Row | None:
 
 
 def parse_anchor(anchor: str | None) -> date:
-    if not anchor:
-        return date.today()
-    try:
-        return datetime.strptime(anchor.strip()[:10], "%Y-%m-%d").date()
-    except ValueError:
-        return date.today()
+    if anchor:
+        try:
+            return datetime.strptime(anchor.strip()[:10], "%Y-%m-%d").date()
+        except ValueError:
+            pass
+    # 与写入 created_at 的时区一致，避免 UTC 主机跨日后漏掉新稿件。
+    return date.fromisoformat(today_str())
 
 
 def window_bounds(range_key: str, anchor: str | None) -> tuple[str, str, int, list[tuple[str, str]]]:

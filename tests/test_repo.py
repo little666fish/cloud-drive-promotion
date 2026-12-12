@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -82,6 +83,13 @@ class RepoTest(unittest.TestCase):
         self.assertEqual(created, 1)
 
     # ---------------------------------------------------------- 统计
+
+    def test_default_window_follows_database_date(self) -> None:
+        self.seed_draft("2030-01-01T00:05:00")
+        with patch.object(repo, "today_str", return_value="2030-01-01"):
+            for anchor in (None, "", "invalid"):
+                self.assertEqual(repo.overview("day", anchor)["generated"], 1)
+            self.assertEqual(repo.overview("day", "2029-12-31")["generated"], 0)
 
     def test_overview_counts_by_day(self) -> None:
         draft = self.seed_draft("2026-12-09T10:00:00")
