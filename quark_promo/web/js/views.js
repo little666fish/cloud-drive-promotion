@@ -160,6 +160,17 @@ export function overviewView({ overview, platformItems = [], runs = [], updatedA
         ${top ? html`<span class="badge">主力 ${top.label} · ${money(top.count)} 次</span>` : ""}
       </div>
     </div>
+    ${num(o.resources_active) === 0 ? html`
+      <section class="notice-bar">
+        <div class="notice-text">
+          <strong>资源库还是空的</strong>
+          <span>资源库存的是可推广的分享链接，网盘目录本身不算。去「夸克网盘」勾选文件夹生成链接，或到「资源库」手动新增。</span>
+        </div>
+        <div class="notice-actions">
+          <a class="btn primary" href="#/quark">去生成分享链接</a>
+          <a class="btn ghost" href="#/resources">手动新增</a>
+        </div>
+      </section>` : ""}
     <section class="metric-grid">
       ${cards.map((card) => html`<article class="metric-card ${card.tone}"><span class="metric-label">${card.label}</span><strong class="metric-value">${card.value}</strong><span class="metric-sub">${card.sub}</span></article>`)}
     </section>

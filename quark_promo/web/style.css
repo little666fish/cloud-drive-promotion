@@ -896,3 +896,21 @@ button.quark-file-name:hover { color: #9cc2ff; }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
   html { scroll-behavior: auto !important; }
 }
+
+/* 空资源提示条 */
+.notice-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 18px;
+  margin-bottom: 16px;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 14px;
+  background: linear-gradient(90deg, rgba(245, 158, 11, 0.10), rgba(245, 158, 11, 0.02));
+  flex-wrap: wrap;
+}
+.notice-text { display: flex; flex-direction: column; gap: 4px; }
+.notice-text strong { color: #f5c26b; font-size: 14px; }
+.notice-text span { color: #8b9bb4; font-size: 13px; }
+.notice-actions { display: flex; gap: 10px; }
