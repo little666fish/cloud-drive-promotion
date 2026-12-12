@@ -86,6 +86,7 @@ function mediaUrl(path) {
 }
 const emptyState = (title, text) => html`<div class="empty-state"><strong>${title}</strong><p>${text}</p></div>`;
 const QUARK_EXPIRY = [[1, "永久"], [2, "1 天"], [3, "7 天"], [4, "30 天"], [5, "60 天"], [6, "100 天"], [7, "180 天"]];
+const QUARK_IMPORT_LIMIT = 20;
 function fmtBytes(value) {
   let size = Number(value) || 0;
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -338,7 +339,7 @@ export function resourcesView({ query }) {
   return html`
     <div class="view-head">
       <div><h1>资源库</h1><p class="view-sub">每个资源是一条推广链接，AI 会围绕它生成内容</p></div>
-      <div class="view-meta"><button type="button" class="btn" data-action="import-resources">批量导入</button><button type="button" class="btn primary" data-action="new-resource">新增资源</button></div>
+      <div class="view-meta"><button type="button" class="btn primary" data-action="quark-import">从网盘导入</button><button type="button" class="btn ghost" data-action="import-resources">批量导入</button><button type="button" class="btn primary" data-action="new-resource">新增资源</button></div>
     </div>
     <div class="panel">
       <div class="filter-bar"><label class="search-field"><span>搜索</span><input id="resource-q" type="search" placeholder="标题 / 分类 / 关键词 / 备注" value="${query}"></label><span class="badge" id="resources-total">—</span></div>
@@ -346,7 +347,7 @@ export function resourcesView({ query }) {
     </div>`;
 }
 export function resourcesTable(items) {
-  if (!items.length) return emptyState("资源库还是空的", "点击「新增资源」手动录入，或「批量导入」粘贴 CSV / JSON。");
+  if (!items.length) return emptyState("资源库还是空的", "点击「新增资源」手动录入，或「批量导入」粘贴 CSV / JSON。或点『从网盘导入』从夸克网盘生成分享链接。");
   const rows = items.map((item) => html`
     <tr class="${item.active ? "" : "is-dimmed"}">
       <td><div class="cell-title">${item.title || "（无标题）"}</div>${item.note ? html`<div class="cell-preview">${item.note}</div>` : ""}</td>
@@ -601,6 +602,166 @@ export function quarkShareSection(model) {
     </div>
     <div id="quark-share-result" class="quark-result-slot">${quarkShareResult(model.shareResult)}</div>
   </section>`;
+}
+
+/* 资源库 · 从网盘导入弹窗 */
+function quarkImportItemKey(item) {
+  const fid = String(item?.fid || "");
+  const suffix = fid.includes("|") ? fid.slice(fid.lastIndexOf("|") + 1) : fid;
+  return `${suffix}|${item?.is_dir ? "d" : "f"}|${item?.name || ""}`;
+}
+
+function quarkImportBreadcrumbs(stack) {
+  const path = Array.isArray(stack) && stack.length ? stack : [{ fid: "0", name: "根目录" }];
+  return html`<nav class="quark-breadcrumbs" aria-label="网盘目录路径">${path.map((crumb, index) => html`${index ? html`<span class="quark-crumb-sep">/</span>` : ""}<button type="button" class="quark-crumb ${index === path.length - 1 ? "is-current" : ""}" data-action="quark-import-crumb" data-fid="${crumb.fid}" title="${crumb.name}">${crumb.name}</button>`)}</nav>`;
+}
+
+function quarkImportStatusBlock(model) {
+  if (model.statusLoading) {
+    return html`<div class="quark-import-status"><span class="loading-block" style="padding:0">正在读取夸克账号状态…</span></div>`;
+  }
+  const status = model.status;
+  if (!status) {
+    return html`<div class="quark-import-status quark-import-status-error">
+      <div><strong>无法读取夸克账号状态</strong><p>${model.statusError || "请检查本地服务后重试"}</p></div>
+      <button type="button" class="btn tiny" data-action="quark-import-retry">重试</button>
+    </div>`;
+  }
+  if (!status.installed) {
+    return html`<div class="quark-import-status"><div><strong>尚未安装夸克 CLI</strong><p>执行 <code>python scripts/install_quark_cli.py</code> 后刷新本页。</p></div></div>`;
+  }
+  if (!status.logged_in) {
+    const login = status.login || {};
+    const message = status.message || login.message || "请先登录夸克网盘。";
+    return html`<div class="quark-import-status"><div><strong>未登录夸克网盘</strong><p>${linkify(message)}</p></div><button type="button" class="btn primary tiny" data-action="quark-import-login">去登录</button></div>`;
+  }
+  const user = status.user || {};
+  return html`<div class="quark-import-status quark-import-account">
+    <div class="quark-import-account-main">
+      <span class="chip chip-success">已登录</span>
+      <span>账号 <b>${user.nickname || "夸克账号"}</b></span>
+    </div>
+    ${status.cli_version ? html`<span class="badge mono">CLI ${status.cli_version}</span>` : ""}
+  </div>`;
+}
+
+function quarkImportTable(model) {
+  const selected = model.selected;
+  const limitReached = selected.size >= QUARK_IMPORT_LIMIT;
+  return html`<div class="table-wrap"><table class="data-table quark-import-table">
+    <thead><tr><th class="quark-check-col"></th><th>名称</th><th>类型</th><th>大小</th><th>更新时间</th></tr></thead>
+    <tbody>${model.items.map((item) => {
+      const key = quarkImportItemKey(item);
+      const checked = selected.has(key);
+      const disabled = limitReached && !checked;
+      return html`<tr class="${checked ? "is-selected" : ""}">
+        <td class="quark-check-col"><label class="quark-row-check"><input type="checkbox" data-action="quark-import-select" data-key="${key}" data-fid="${item.fid}" data-name="${item.name || ""}" data-dir="${item.is_dir ? "1" : "0"}" ${raw(checked ? "checked" : "")} ${raw(disabled ? "disabled" : "")} aria-label="选择 ${item.name || "未命名条目"}"></label></td>
+        <td>${item.is_dir
+          ? html`<button type="button" class="quark-file-name is-dir" data-action="quark-import-open" data-fid="${item.fid}" title="进入 ${item.name || "文件夹"}">${quarkFolderIcon()}<span>${item.name || "未命名文件夹"}</span></button><span class="quark-child-count">${num(item.child_count)} 项</span>`
+          : html`<span class="quark-file-name"><span>${item.name || "未命名文件"}</span></span>`}</td>
+        <td><span class="badge">${item.is_dir ? "文件夹" : "文件"}</span></td>
+        <td class="mono">${item.is_dir ? "—" : fmtBytes(item.size)}</td>
+        <td class="mono" title="${item.updated_at || ""}">${fmtQuarkTime(item.updated_at)}</td>
+      </tr>`;
+    })}</tbody>
+  </table></div>`;
+}
+
+function quarkImportBrowser(model) {
+  const items = model.items || [];
+  const limitReached = model.selected.size >= QUARK_IMPORT_LIMIT;
+  const selectedInCurrent = items.filter((item) => model.selected.has(quarkImportItemKey(item))).length;
+  const allSelected = items.length > 0 && selectedInCurrent === items.length;
+  let content;
+  if (model.loading) {
+    content = tableLoading("加载中…");
+  } else if (model.error) {
+    content = html`<div class="quark-import-error"><p>${model.error.message || "目录加载失败"}</p><button type="button" class="btn tiny" data-action="quark-import-login">去登录</button></div>`;
+  } else if (!items.length) {
+    content = emptyState("这个文件夹是空的", "返回上级目录，或选择其他文件夹。");
+  } else {
+    content = quarkImportTable(model);
+  }
+  return html`<div class="quark-import-browser">
+    <div class="quark-import-dirbar">
+      ${quarkImportBreadcrumbs(model.stack)}
+      <div class="quark-dir-meta">
+        <label class="quark-select-all"><input id="quark-import-select-all" type="checkbox" ${raw(allSelected ? "checked" : "")} ${raw(!items.length || model.loading || (limitReached && !allSelected) ? "disabled" : "")}>全选当前层</label>
+        <span>已选 <b class="mono" data-quark-import-count>${model.selected.size}</b> / ${QUARK_IMPORT_LIMIT}</span>
+        <button type="button" class="btn tiny ghost" data-action="quark-import-up" ${raw(!model.stack || model.stack.length <= 1 || model.loading ? "disabled" : "")}>上级目录</button>
+      </div>
+    </div>
+    ${content}
+    <p class="quark-import-warning">请只勾选你有权分享的内容。影视、破解软件、成人内容不要导入，平台会封号，也有法律风险。</p>
+    <p class="quark-import-limit" data-quark-import-limit-hint ${raw(limitReached ? "" : "hidden")}>已达到 20 项上限，取消勾选后可继续添加。</p>
+  </div>`;
+}
+
+function quarkImportOptions(model) {
+  const options = model.options || {};
+  return html`<div class="quark-import-options">
+    <div class="field quark-url-types">
+      <span class="field-label">链接类型</span>
+      <div class="quark-radio-row">
+        <label class="quark-radio"><input type="radio" name="quark-import-url-type" value="2" ${raw(Number(options.urlType) !== 1 ? "checked" : "")}>私密链接</label>
+        <label class="quark-radio"><input type="radio" name="quark-import-url-type" value="1" ${raw(Number(options.urlType) === 1 ? "checked" : "")}>公开链接</label>
+      </div>
+    </div>
+    <label class="field"><span class="field-label">有效期</span><select class="input" id="quark-import-expired">${QUARK_EXPIRY.map(([value, label]) => html`<option value="${value}" ${raw(Number(options.expiredType) === value ? "selected" : "")}>${label}</option>`)}</select></label>
+    <label class="field"><span class="field-label">分类</span><input class="input" id="quark-import-category" maxlength="64" value="${options.category || ""}" placeholder="默认：夸克网盘"></label>
+    <label class="field"><span class="field-label">关键词</span><input class="input" id="quark-import-keywords" maxlength="300" value="${options.keywords || ""}" placeholder="留空则自动提取"></label>
+  </div>`;
+}
+
+export function quarkImportResult(result) {
+  if (!result) return "";
+  const created = Array.isArray(result.created) ? result.created : [];
+  const failed = Array.isArray(result.failed) ? result.failed : [];
+  return html`<div class="quark-import-result">
+    <div class="quark-import-result-head"><strong>导入结果</strong><button type="button" class="btn tiny" data-action="quark-import-done">完成</button></div>
+    ${result.error ? html`<div class="quark-result-error">${result.error}</div>` : ""}
+    ${created.length ? html`<div class="quark-result-group">
+      <div class="quark-result-title"><span class="chip chip-success">已加入资源库 ${created.length} 条</span></div>
+      ${created.map((item) => {
+        const url = safeHref(item.share_url);
+        return html`<div class="quark-result-row">
+          <div class="quark-result-main">
+            <strong>${item.title || item.fid || "夸克资源"}</strong>
+            ${url ? html`<a class="quark-result-link" href="${url}" target="_blank" rel="noopener noreferrer">${item.share_url}</a>` : html`<span class="muted">链接无效</span>`}
+          </div>
+          <div class="quark-result-actions">
+            ${item.share_code ? html`<code class="code-tag">${item.share_code}</code><button type="button" class="btn tiny" data-action="copy-field" data-copy="${item.share_code}" data-label="提取码">复制提取码</button>` : ""}
+            ${url ? html`<button type="button" class="btn tiny" data-action="copy-field" data-copy="${item.share_url}" data-label="链接">复制链接</button>` : ""}
+          </div>
+        </div>`;
+      })}
+    </div>` : ""}
+    ${failed.length ? html`<div class="quark-result-group">
+      <div class="quark-result-title"><span class="chip chip-failed">${failed.length} 项失败</span></div>
+      ${failed.map((item) => html`<div class="quark-result-row failed"><div class="quark-result-main"><strong>${item.name || item.fid || "未命名条目"}</strong><p>${item.message || "分享失败"}</p></div></div>`)}
+    </div>` : ""}
+    ${!result.error && !created.length && !failed.length ? html`<p class="muted" style="margin:0;font-size:12.5px">没有生成任何分享链接。</p>` : ""}
+  </div>`;
+}
+
+export function quarkImportModal(model) {
+  const selected = model.selected ? model.selected.size : 0;
+  const logged = Boolean(model.status && model.status.logged_in);
+  const canSubmit = logged && selected > 0 && !model.submitting;
+  return html`
+    <div class="modal-backdrop"><div class="modal quark-import-modal" id="quark-import-modal" role="dialog" aria-modal="true" aria-labelledby="quark-import-title">
+      <div class="modal-header"><h2 id="quark-import-title">从网盘导入</h2><button type="button" class="icon-btn" data-action="close-modal" aria-label="关闭">×</button></div>
+      <div class="modal-body">
+        ${quarkImportStatusBlock(model)}
+        ${logged ? html`${quarkImportBrowser(model)}${quarkImportOptions(model)}` : ""}
+        <div id="quark-import-result">${quarkImportResult(model.result)}</div>
+      </div>
+      <div class="modal-footer">
+        <span class="muted">已选 <b class="mono" data-quark-import-count>${selected}</b> / ${QUARK_IMPORT_LIMIT}</span>
+        <button type="button" class="btn ghost" data-action="close-modal">取消</button>
+        <button type="button" class="btn primary" data-action="quark-import-submit" ${raw(canSubmit ? "" : "disabled")}>${model.submitting ? "生成中…" : `生成分享链接并入库（${selected}）`}</button>
+      </div>
+    </div></div>`;
 }
 
 export function quarkView(model) {

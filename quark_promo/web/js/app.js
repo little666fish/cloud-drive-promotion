@@ -15,6 +15,26 @@ const pad = (value) => String(value).padStart(2, "0");
 const todayISO = () => `${new Date().getFullYear()}-${pad(new Date().getMonth() + 1)}-${pad(new Date().getDate())}`;
 const errorText = (error) => (error && error.message ? error.message : "操作失败");
 const number = (value) => Number(value) || 0;
+const QUARK_IMPORT_LIMIT = 20;
+function createQuarkImportState(open = false) {
+  return {
+    open, seq: 0, status: null, statusLoading: false, statusError: "",
+    stack: [{ fid: "0", name: "根目录" }], items: [], count: 0, hasMore: false,
+    loading: false, error: null, selected: new Map(),
+    options: { urlType: 2, expiredType: 1, category: "", keywords: "" },
+    result: null, submitting: false,
+  };
+}
+function quarkImportItemKey(item) {
+  const fid = String(item && item.fid ? item.fid : "");
+  const suffix = fid.includes("|") ? fid.slice(fid.lastIndexOf("|") + 1) : fid;
+  return `${suffix}|${item && item.is_dir ? "d" : "f"}|${(item && item.name) || ""}`;
+}
+function quarkImportInputKey(input) {
+  if (input.dataset.key) return input.dataset.key;
+  const suffix = String(input.dataset.fid || "").split("|").pop();
+  return `${suffix}|${input.dataset.dir === "1" ? "d" : "f"}|${input.dataset.name || ""}`;
+}
 const state = {
   route: "overview", range: "day", anchor: todayISO(), health: null, healthFailed: false,
   scheduler: null, overview: null, runs: [], runDetails: {}, pendingExpandRun: null,
@@ -32,6 +52,7 @@ const state = {
     form: { urlType: 2, expiredType: 1, category: "", keywords: "" },
     shareResult: null, sharing: false, loginPolling: false, loginTimer: null,
   },
+  quarkImport: createQuarkImportState(),
 };
 function currentRoute() {
   const hash = location.hash.replace(/^#\/?/, "").split("?")[0];
@@ -592,6 +613,7 @@ function startQuarkLoginPolling() {
 
 /* 弹窗 */
 function closeModal() {
+  if (state.quarkImport && state.quarkImport.open) state.quarkImport = createQuarkImportState();
   modalRoot.innerHTML = "";
   state.modalConfirm = null;
   if (!state.drawerId) document.body.classList.remove("no-scroll");
@@ -618,6 +640,235 @@ function openImportModal() {
     if (form) form.addEventListener("submit", submitImportForm);
   }, "#import-format");
 }
+
+/* 资源库 · 从网盘导入 */
+function openQuarkImportModal() {
+  state.quarkImport = createQuarkImportState(true);
+  const qi = state.quarkImport;
+  qi.statusLoading = true;
+  openModal(views.quarkImportModal(qi), null, "#quark-import-modal .modal-header .icon-btn");
+  loadQuarkImportStatus(qi);
+}
+
+function renderQuarkImport() {
+  const qi = state.quarkImport;
+  if (!qi.open) return;
+  views.render(modalRoot, views.quarkImportModal(qi));
+  syncQuarkImportSelection();
+}
+
+async function loadQuarkImportStatus(qi = state.quarkImport) {
+  if (!qi.open) return;
+  qi.statusLoading = true;
+  qi.statusError = "";
+  renderQuarkImport();
+  try {
+    const status = await api.quarkStatus();
+    if (qi !== state.quarkImport || !qi.open) return;
+    qi.status = status;
+    qi.statusLoading = false;
+    if (status.logged_in) {
+      await loadQuarkImportDir("0", [{ fid: "0", name: "根目录" }], qi);
+      return;
+    }
+    renderQuarkImport();
+  } catch (error) {
+    if (qi !== state.quarkImport || !qi.open) return;
+    qi.statusLoading = false;
+    qi.statusError = errorText(error);
+    toast(errorText(error), "error");
+    renderQuarkImport();
+  }
+}
+
+async function loadQuarkImportDir(fid, stack, qi = state.quarkImport) {
+  if (!qi.open) return;
+  const seq = ++qi.seq;
+  qi.loading = true;
+  qi.error = null;
+  renderQuarkImport();
+  try {
+    const result = await api.quarkFiles(fid);
+    if (qi !== state.quarkImport || !qi.open || seq !== qi.seq) return;
+    const items = Array.isArray(result.items) ? result.items : [];
+    for (const item of items) {
+      const selected = qi.selected.get(quarkImportItemKey(item));
+      if (selected) {
+        selected.fid = item.fid;
+        selected.name = item.name || selected.name;
+        selected.key = quarkImportItemKey(item);
+      }
+    }
+    qi.items = items;
+    qi.count = number(result.count);
+    qi.hasMore = Boolean(result.has_more);
+    qi.stack = stack && stack.length ? stack : [{ fid: "0", name: "根目录" }];
+    qi.loading = false;
+    renderQuarkImport();
+  } catch (error) {
+    if (qi !== state.quarkImport || !qi.open || seq !== qi.seq) return;
+    qi.loading = false;
+    qi.error = { message: errorText(error), status: error.status || 0 };
+    toast(errorText(error), "error");
+    renderQuarkImport();
+  }
+}
+
+function syncQuarkImportSelection() {
+  const qi = state.quarkImport;
+  if (!qi.open) return;
+  const limitReached = qi.selected.size >= QUARK_IMPORT_LIMIT;
+  document.querySelectorAll('#quark-import-modal [data-action="quark-import-select"]').forEach((input) => {
+    const checked = qi.selected.has(quarkImportInputKey(input));
+    input.checked = checked;
+    input.disabled = limitReached && !checked;
+    const row = input.closest("tr");
+    if (row) row.classList.toggle("is-selected", checked);
+  });
+  const items = qi.items || [];
+  const selectedInCurrent = items.filter((item) => qi.selected.has(quarkImportItemKey(item))).length;
+  const allSelected = items.length > 0 && selectedInCurrent === items.length;
+  const master = document.getElementById("quark-import-select-all");
+  if (master) {
+    master.checked = allSelected;
+    master.indeterminate = selectedInCurrent > 0 && selectedInCurrent < items.length;
+    master.disabled = !items.length || qi.loading || (limitReached && !allSelected);
+  }
+  document.querySelectorAll("[data-quark-import-count]").forEach((node) => { node.textContent = String(qi.selected.size); });
+  const hint = document.querySelector("[data-quark-import-limit-hint]");
+  if (hint) hint.hidden = !limitReached;
+  const submit = document.querySelector('#quark-import-modal [data-action="quark-import-submit"]');
+  if (submit) {
+    submit.disabled = qi.selected.size === 0 || qi.submitting || !(qi.status && qi.status.logged_in);
+    if (!qi.submitting) submit.textContent = `生成分享链接并入库（${qi.selected.size}）`;
+  }
+}
+
+function toggleQuarkImportSelect(input) {
+  const qi = state.quarkImport;
+  if (!qi.open) return;
+  const key = quarkImportInputKey(input);
+  if (!key) return;
+  if (input.checked) {
+    if (!qi.selected.has(key) && qi.selected.size >= QUARK_IMPORT_LIMIT) {
+      input.checked = false;
+      toast(`最多选择 ${QUARK_IMPORT_LIMIT} 项`, "info");
+      syncQuarkImportSelection();
+      return;
+    }
+    qi.selected.set(key, { key, fid: input.dataset.fid, name: input.dataset.name || "夸克资源" });
+  } else {
+    qi.selected.delete(key);
+  }
+  syncQuarkImportSelection();
+}
+
+function toggleQuarkImportSelectAll(checked) {
+  const qi = state.quarkImport;
+  if (!qi.open) return;
+  const items = qi.items || [];
+  let skipped = false;
+  if (checked) {
+    for (const item of items) {
+      const key = quarkImportItemKey(item);
+      if (qi.selected.size >= QUARK_IMPORT_LIMIT && !qi.selected.has(key)) { skipped = true; continue; }
+      qi.selected.set(key, { key, fid: item.fid, name: item.name || "夸克资源" });
+    }
+  } else {
+    for (const item of items) qi.selected.delete(quarkImportItemKey(item));
+  }
+  syncQuarkImportSelection();
+  if (checked && skipped) toast(`最多选择 ${QUARK_IMPORT_LIMIT} 项`, "info");
+}
+
+function openQuarkImportFolder(fid) {
+  const qi = state.quarkImport;
+  if (!qi.open || qi.loading) return;
+  const item = (qi.items || []).find((entry) => String(entry.fid) === String(fid));
+  if (!item || !item.is_dir) return;
+  loadQuarkImportDir(item.fid, [...qi.stack, { fid: item.fid, name: item.name || "未命名文件夹" }], qi);
+}
+
+function openQuarkImportCrumb(fid) {
+  const qi = state.quarkImport;
+  if (!qi.open || qi.loading) return;
+  const index = qi.stack.findIndex((crumb) => String(crumb.fid) === String(fid));
+  if (index < 0) return;
+  const stack = qi.stack.slice(0, index + 1);
+  loadQuarkImportDir(stack[index].fid, stack, qi);
+}
+
+function quarkImportUp() {
+  const qi = state.quarkImport;
+  if (!qi.open || qi.loading || qi.stack.length <= 1) return;
+  const stack = qi.stack.slice(0, -1);
+  loadQuarkImportDir(stack[stack.length - 1].fid, stack, qi);
+}
+
+function quarkImportGoLogin() {
+  closeModal();
+  if (location.hash !== "#/quark") window.location.hash = "#/quark";
+}
+
+async function submitQuarkImport() {
+  const qi = state.quarkImport;
+  if (!qi.open || qi.submitting || !qi.selected.size || !(qi.status && qi.status.logged_in)) return;
+  qi.submitting = true;
+  qi.result = null;
+  const slot = document.getElementById("quark-import-result");
+  if (slot) slot.innerHTML = "";
+  syncQuarkImportSelection();
+  const button = document.querySelector('#quark-import-modal [data-action="quark-import-submit"]');
+  if (button) { button.disabled = true; button.textContent = "生成中…"; }
+  try {
+    const result = await api.quarkShare({
+      items: [...qi.selected.values()].map((item) => ({ fid: item.fid, name: String(item.name || "").slice(0, 200) })),
+      url_type: Number(qi.options.urlType) === 1 ? 1 : 2,
+      expired_type: Number(qi.options.expiredType) || 1,
+      category: (qi.options.category || "").trim(),
+      keywords: (qi.options.keywords || "").trim(),
+    });
+    if (qi !== state.quarkImport || !qi.open) return;
+    qi.result = result;
+    const created = Array.isArray(result.created) ? result.created.length : 0;
+    const failed = Array.isArray(result.failed) ? result.failed.length : 0;
+    if (created) toast(`已加入资源库 ${created} 条`, "success");
+    if (failed) toast(`有 ${failed} 项分享失败`, created ? "info" : "error");
+    if (!created && !failed) toast("没有生成任何分享链接", "info");
+    if (created) await loadResources({ silent: true });
+  } catch (error) {
+    if (qi !== state.quarkImport || !qi.open) return;
+    qi.result = { created: [], failed: [], error: errorText(error) };
+    toast(errorText(error), "error");
+  } finally {
+    if (qi !== state.quarkImport || !qi.open) return;
+    qi.submitting = false;
+    const resultSlot = document.getElementById("quark-import-result");
+    if (resultSlot) {
+      views.render(resultSlot, views.quarkImportResult(qi.result));
+      resultSlot.scrollIntoView({ block: "nearest" });
+    }
+    syncQuarkImportSelection();
+  }
+}
+
+function onQuarkImportChange(event) {
+  const qi = state.quarkImport;
+  if (!qi.open) return;
+  const target = event.target;
+  if (target.dataset.action === "quark-import-select") { toggleQuarkImportSelect(target); return; }
+  if (target.id === "quark-import-select-all") { toggleQuarkImportSelectAll(target.checked); return; }
+  if (target.name === "quark-import-url-type") { qi.options.urlType = Number(target.value) === 1 ? 1 : 2; return; }
+  if (target.id === "quark-import-expired") qi.options.expiredType = Number(target.value) || 1;
+}
+
+function onQuarkImportInput(event) {
+  const qi = state.quarkImport;
+  if (!qi.open) return;
+  if (event.target.id === "quark-import-category") qi.options.category = event.target.value;
+  else if (event.target.id === "quark-import-keywords") qi.options.keywords = event.target.value;
+}
+
 async function submitResourceForm(event) {
   event.preventDefault();
   const form = event.currentTarget;
@@ -884,6 +1135,7 @@ function onViewClick(event) {
     }
     case "delete-resource": requestDeleteResource(id); break;
     case "import-resources": openImportModal(); break;
+    case "quark-import": openQuarkImportModal(); break;
     case "copy-field": copyFromAction(target); break;
     case "quark-login": startQuarkLogin(); break;
     case "quark-retry": enterQuark(); break;
@@ -968,9 +1220,21 @@ function onDrawerClick(event) {
   else if (target.dataset.action === "retry") loadDrawer(state.drawerId);
 }
 function onModalClick(event) {
-  const closer = event.target.closest("[data-action]");
-  if (event.target.classList.contains("modal-backdrop") || (closer && closer.dataset.action === "close-modal")) return closeModal();
-  if (event.target.id === "confirm-action") runConfirm();
+  const target = event.target.closest("[data-action]");
+  if (event.target.classList.contains("modal-backdrop") || (target && target.dataset.action === "close-modal")) return closeModal();
+  if (event.target.id === "confirm-action") return runConfirm();
+  if (!target) return;
+  switch (target.dataset.action) {
+    case "copy-field": copyFromAction(target); break;
+    case "quark-import-open": openQuarkImportFolder(target.dataset.fid); break;
+    case "quark-import-crumb": openQuarkImportCrumb(target.dataset.fid); break;
+    case "quark-import-up": quarkImportUp(); break;
+    case "quark-import-login": quarkImportGoLogin(); break;
+    case "quark-import-submit": submitQuarkImport(); break;
+    case "quark-import-done": closeModal(); break;
+    case "quark-import-retry": loadQuarkImportStatus(); break;
+    default: break;
+  }
 }
 function bindChrome() {
   document.querySelectorAll("[data-range]").forEach((button) => button.addEventListener("click", () => setRange(button.dataset.range)));
@@ -982,6 +1246,8 @@ function bindChrome() {
   viewEl.addEventListener("submit", (event) => { event.preventDefault(); if (event.target.id === "settings-form") saveSettings(); });
   drawerRoot.addEventListener("click", onDrawerClick);
   modalRoot.addEventListener("click", onModalClick);
+  modalRoot.addEventListener("change", (event) => { if (event.target.closest("#quark-import-modal")) onQuarkImportChange(event); });
+  modalRoot.addEventListener("input", (event) => { if (event.target.closest("#quark-import-modal")) onQuarkImportInput(event); });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
     if (modalRoot.firstChild) closeModal(); else if (state.drawerId !== null) closeDrawer();

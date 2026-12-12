@@ -844,6 +844,65 @@ button.quark-file-name:hover { color: #9cc2ff; }
 .quark-result-slot:empty { display: none; }
 .toast-msg a { color: #9cc2ff; text-decoration: underline; }
 
+/* ---------------------------------------------------------------- 从网盘导入弹窗 */
+.quark-import-modal { width: min(780px, 94vw); }
+.quark-import-modal .modal-body { display: flex; flex-direction: column; gap: 14px; }
+.quark-import-modal .modal-body > * { flex: 0 0 auto; }
+.quark-import-modal .table-wrap { border-radius: 0; }
+.quark-import-modal .quark-result { padding: 0; }
+.quark-import-status {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 11px 13px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--panel-2); font-size: 12.5px;
+}
+.quark-import-status strong { font-size: 13px; }
+.quark-import-status p { margin: 3px 0 0; color: var(--muted); line-height: 1.6; word-break: break-word; }
+.quark-import-status p code { font-family: var(--font-mono); font-size: 11px; color: #c9d5e6; }
+.quark-import-status .loading-block { padding: 0; text-align: left; }
+.quark-import-status-error { border-color: rgba(239, 68, 68, 0.32); background: rgba(239, 68, 68, 0.05); }
+.quark-import-account { align-items: center; color: #c9d5e6; }
+.quark-import-account-main { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.quark-import-account b { color: var(--text); }
+.quark-import-browser { border: 1px solid var(--border); border-radius: 11px; overflow: hidden; background: var(--panel-2); }
+.quark-import-dirbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 10px 12px; border-bottom: 1px solid var(--border);
+}
+.quark-import-browser .loading-block { padding: 28px 16px; }
+.quark-import-browser .empty-state { padding: 30px 16px; }
+.quark-import-table { min-width: 660px; }
+.quark-import-table tbody tr { transition: background 0.14s ease; }
+.quark-import-table tbody tr:hover { background: rgba(59, 130, 246, 0.05); }
+.quark-import-warning {
+  margin: 0; padding: 9px 12px;
+  color: var(--muted); font-size: 11.5px; line-height: 1.65;
+  border-top: 1px solid var(--border);
+  background: rgba(245, 158, 11, 0.035);
+}
+.quark-import-limit {
+  margin: 0; padding: 7px 12px;
+  color: #ffcf7a; font-size: 11.5px;
+  border-top: 1px solid var(--border);
+  background: rgba(245, 158, 11, 0.06);
+}
+.quark-import-limit[hidden] { display: none !important; }
+.quark-import-error { padding: 28px 16px; text-align: center; color: #ffb4b4; background: rgba(239, 68, 68, 0.04); }
+.quark-import-error p { margin: 0 0 10px; font-size: 12.5px; line-height: 1.7; word-break: break-word; }
+.quark-import-options {
+  display: grid;
+  grid-template-columns: minmax(200px, 1.3fr) minmax(110px, 0.6fr) minmax(140px, 0.9fr) minmax(180px, 1.1fr);
+  gap: 10px; align-items: end;
+}
+.quark-import-options .quark-radio-row { min-height: 34px; }
+.quark-import-result { display: flex; flex-direction: column; gap: 9px; }
+.quark-import-result:empty { display: none; }
+.quark-import-result-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding-top: 12px; border-top: 1px solid var(--border);
+}
+.quark-import-result-head strong { font-size: 13px; }
+.quark-import-result .quark-result-group { gap: 7px; }
+
 /* ---------------------------------------------------------------- 响应式 */
 @media (max-width: 1440px) {
   .metric-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -890,6 +949,10 @@ button.quark-file-name:hover { color: #9cc2ff; }
   .quark-share-form { grid-template-columns: 1fr; }
   .quark-url-types, .quark-share-form .quark-share-btn { grid-column: auto; }
   .quark-share-form .quark-share-btn { width: 100%; }
+  .quark-import-status { flex-direction: column; }
+  .quark-import-options { grid-template-columns: 1fr; }
+  .quark-import-modal .modal-footer { flex-wrap: wrap; }
+  .quark-import-modal .modal-footer .muted { width: 100%; margin-right: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
