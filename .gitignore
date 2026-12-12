@@ -12,6 +12,8 @@ public/data.json
 config.json
 logs/
 *.log
+vendor/
+data/quark-browse/
 .DS_Store
 node_modules/
 .vscode/

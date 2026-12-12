@@ -87,6 +87,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "summary_chars": 200,
     },
     "default_resource_id": None,
+    "quark": {
+        "cli_path": "vendor/quarkdrive/scripts/quark-drive.cjs",
+        "default_url_type": 2,
+        "default_expired_type": 1,
+        "category": "夸克网盘",
+    },
 }
 
 
