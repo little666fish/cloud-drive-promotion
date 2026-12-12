@@ -48,21 +48,24 @@ class WebhookPublisher(BasePublisher):
         errors: list[str] = []
         # 同一地址重复配置时只推一次，避免群里出现双份。
         with httpx.Client(timeout=timeout) as client:
-            for raw in dict.fromkeys(raw_urls):
+            for index, raw in enumerate(dict.fromkeys(raw_urls), start=1):
+                label = f"Webhook #{index}"
                 url = safe_url(raw)
                 if not url:
-                    errors.append(f"地址必须是 http/https：{raw[:120]}")
+                    errors.append(f"{label} 地址必须是 http/https")
                     continue
                 try:
                     response = client.post(url, json=payload)
                     response.raise_for_status()
                 except httpx.HTTPStatusError as exc:
-                    snippet = exc.response.text.strip().replace("\n", " ")[:120]
-                    errors.append(f"{url} 返回 HTTP {exc.response.status_code}：{snippet}")
-                except httpx.HTTPError as exc:
-                    errors.append(f"{url} 推送失败：{type(exc).__name__}: {exc}")
+                    errors.append(f"{label} 返回 HTTP {exc.response.status_code}")
+                except (httpx.HTTPError, httpx.InvalidURL) as exc:
+                    errors.append(f"{label} 推送失败：{type(exc).__name__}")
                 else:
-                    sent.append(url)
+                    if _rejected(response):
+                        errors.append(f"{label} 返回业务失败")
+                    else:
+                        sent.append(label)
 
         target = ",".join(sent)[:500]
         if errors:
@@ -74,9 +77,23 @@ class WebhookPublisher(BasePublisher):
         return PublishResult(
             status=PUBLISH_SUCCESS,
             target=target,
-            url=sent[0] if sent else "",
             message=f"已推送 {len(sent)} 个地址",
         )
+
+
+def _rejected(response: httpx.Response) -> bool:
+    """通用接收端可只返回 2xx，带业务状态的回执需同时检查状态。"""
+    try:
+        data = response.json()
+    except ValueError:
+        return False
+    if not isinstance(data, dict):
+        return False
+    if data.get("ok") is False or data.get("success") is False:
+        return True
+    if any(key in data and str(data[key]) != "0" for key in ("errcode", "StatusCode")):
+        return True
+    return "code" in data and str(data["code"]) not in ("0", "200")
 
 
 def _as_urls(value: Any) -> list[str]:

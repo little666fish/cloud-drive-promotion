@@ -367,12 +367,19 @@ def republish(draft_id: int, channels: list[str], settings: Settings) -> list[di
     if not draft:
         return [{"channel": "-", "status": PUBLISH_FAILED, "message": "稿件不存在"}]
     resource = draft.get("resource")
-    targets = channels or [p.name for p in enabled_publishers(settings)]
+    targets = list(dict.fromkeys(name.strip() for name in channels)) if channels else [
+        p.name for p in enabled_publishers(settings) if p.supports(draft["platform"])
+    ]
+    if not targets:
+        return [{"channel": "-", "status": PUBLISH_FAILED, "message": "没有已启用且支持此平台的单篇投放渠道"}]
     results: list[dict] = []
     for name in targets:
         publisher = get_publisher(name)
         if publisher is None:
             results.append({"channel": name, "status": PUBLISH_FAILED, "message": "渠道不存在"})
+            continue
+        if not settings.channel_enabled(name):
+            results.append({"channel": name, "status": PUBLISH_FAILED, "message": "渠道未启用"})
             continue
         if not publisher.supports(draft["platform"]):
             results.append({"channel": name, "status": PUBLISH_FAILED, "message": "该渠道不支持此平台"})

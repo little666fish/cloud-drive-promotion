@@ -263,7 +263,7 @@ export function republishResult(result) {
   if (result.error) return html`<div class="republish-result"><span class="bad">${result.error}</span></div>`;
   const items = result.results || [];
   if (!items.length) return html`<div class="republish-result muted">没有渠道回执。</div>`;
-  return html`<div class="republish-result">${items.map((item) => html`<span class="${item.status === "failed" ? "bad" : "ok"}">${channelLabel(item.channel)}：${item.status === "failed" ? "失败" : "成功"}${item.message ? ` · ${item.message}` : ""}</span>`)}</div>`;
+  return html`<div class="republish-result">${items.map((item) => html`<span>${channelLabel(item.channel)} ${publishChip(item.status)}${item.message ? ` · ${item.message}` : ""}</span>`)}</div>`;
 }
 export function draftDrawer(draft, republish = null) {
   const resource = draft.resource;

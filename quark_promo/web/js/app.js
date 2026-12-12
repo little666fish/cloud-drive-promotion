@@ -988,7 +988,9 @@ async function republishDraft() {
     const items = result.results || [];
     const failed = items.filter((item) => item.status === "failed").length;
     state.republish = { draftId: id, results: items };
-    toast(items.length ? `重新投放完成：${items.length - failed}/${items.length} 成功` : "重新投放完成", failed ? "info" : "success");
+    const manual = items.filter((item) => item.status === "manual").length;
+    const sent = items.filter((item) => item.status === "success").length;
+    toast(`渠道成功 ${sent}，待人工发布 ${manual}，失败 ${failed}`, failed ? "info" : "success");
     await loadDrawer(id);
   } catch (error) {
     toast(errorText(error), "error");

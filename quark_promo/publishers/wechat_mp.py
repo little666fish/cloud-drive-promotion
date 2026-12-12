@@ -90,10 +90,12 @@ class WeChatMPPublisher(BasePublisher):
         except httpx.HTTPError as exc:
             return PublishResult(
                 status=PUBLISH_FAILED,
-                message=f"请求公众号接口失败：{type(exc).__name__}: {exc}",
+                message=f"请求公众号接口失败：{type(exc).__name__}",
             )
 
-        media_id = as_text(data.get("media_id"))
+        media_id = data.get("media_id")
+        if not isinstance(media_id, str) or not media_id.strip():
+            return PublishResult(status=PUBLISH_FAILED, message="微信未返回草稿 media_id，请先核对草稿箱再重试")
         return PublishResult(
             status=PUBLISH_SUCCESS,
             target=f"draft:{media_id}",
@@ -134,14 +136,14 @@ class WeChatMPPublisher(BasePublisher):
     def _upload_card(self, client: httpx.Client, token: str, draft: dict[str, Any]) -> str:
         path = _image_path(draft)
         if path is None:
-            return ""
+            raise WeChatError(0, "缺少公众号封面，请检查卡片图")
         try:
             content = path.read_bytes()
         except OSError as exc:
             raise WeChatError(0, f"读取卡片图失败：{exc}") from exc
         mime = _MIME.get(path.suffix.lower(), "image/png")
         response = client.post(
-            f"{_API}/media/upload",
+            f"{_API}/material/add_material",
             params={"access_token": token, "type": "image"},
             files={"media": (path.name, content, mime)},
         )
@@ -209,11 +211,12 @@ def _linkify(text: str) -> str:
 
 
 def _json(response: httpx.Response) -> dict[str, Any]:
+    if not response.is_success:
+        raise WeChatError(0, f"HTTP {response.status_code}")
     try:
         data = response.json()
     except ValueError as exc:
-        snippet = response.text.strip().replace("\n", " ")[:120]
-        raise WeChatError(0, f"HTTP {response.status_code} 返回非 JSON：{snippet}") from exc
+        raise WeChatError(0, f"HTTP {response.status_code} 返回非 JSON") from exc
     if not isinstance(data, dict):
         raise WeChatError(0, f"HTTP {response.status_code} 返回格式异常")
     return data

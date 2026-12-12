@@ -28,6 +28,8 @@ def main() -> int:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
         datefmt="%H:%M:%S",
     )
+    # HTTPX 的 INFO 请求行包含公众号密钥、access_token 或完整 Webhook 地址。
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = Settings.load()
     host = args.host or settings.get("server", "host", default="127.0.0.1")
     port = args.port or int(settings.get("server", "port", default=8899))
